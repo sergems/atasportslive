@@ -93,7 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isManager:      role === 'admin' || role === 'manager',
     isContentEditor: role === 'admin' || role === 'manager' || role === 'content_editor',
     canAccessAdmin: ['admin', 'manager', 'content_editor'].includes(role),
-    canManageUsers: role === 'admin' || role === 'manager',
+    canManageUsers: role === 'admin',
     canAccessFinance: hasFinanceAccess(user),
     login,
     logout,

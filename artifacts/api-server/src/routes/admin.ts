@@ -164,7 +164,7 @@ router.get("/activity/count", authMiddleware, requireRole("admin", "manager", "c
   res.json({ total: Number(total) });
 });
 
-router.get("/pending-withdrawals", authMiddleware, requireRole("admin", "manager", "finance"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/pending-withdrawals", authMiddleware, requireRole("admin", "finance"), async (req: AuthRequest, res): Promise<void> => {
   const txs = await db
     .select({ tx: transactionsTable, user: usersTable })
     .from(transactionsTable)
@@ -182,7 +182,7 @@ router.get("/pending-withdrawals", authMiddleware, requireRole("admin", "manager
 });
 
 // Approved withdrawals waiting for finance to pay
-router.get("/approved-withdrawals", authMiddleware, requireRole("admin", "manager", "finance"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/approved-withdrawals", authMiddleware, requireRole("admin", "finance"), async (req: AuthRequest, res): Promise<void> => {
   const txs = await db
     .select({ tx: transactionsTable, user: usersTable })
     .from(transactionsTable)
@@ -200,7 +200,7 @@ router.get("/approved-withdrawals", authMiddleware, requireRole("admin", "manage
 });
 
 // Global withdrawal history (all users) for admin + finance
-router.get("/withdrawal-history", authMiddleware, requireRole("admin", "manager", "finance"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/withdrawal-history", authMiddleware, requireRole("admin", "finance"), async (req: AuthRequest, res): Promise<void> => {
   const limit = Math.min(200, Number(req.query.limit) || 50);
   const requestedStatus = typeof req.query.status === "string" ? req.query.status : "";
   const statusCondition = ["pending", "approved", "completed", "rejected"].includes(requestedStatus)
@@ -228,7 +228,7 @@ router.get("/withdrawal-history", authMiddleware, requireRole("admin", "manager"
 });
 
 // Finance dashboard stats
-router.get("/finance-stats", authMiddleware, requireRole("admin", "manager", "finance"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/finance-stats", authMiddleware, requireRole("admin", "finance"), async (req: AuthRequest, res): Promise<void> => {
   const [{ pendingCount }] = await db.select({ pendingCount: sql<number>`count(*)` })
     .from(transactionsTable).where(and(eq(transactionsTable.type, "withdrawal"), eq(transactionsTable.status, "approved"), like(transactionsTable.transactionId, "WIT-%")));
   const [{ pendingValue }] = await db.select({ pendingValue: sql<number>`coalesce(sum(amount::numeric),0)` })
@@ -324,7 +324,7 @@ router.get("/vouchers", authMiddleware, requireRole("admin", "manager"), async (
 
 // ── Admin wallet adjustments ─────────────────────────────────────────────────
 
-router.post("/wallets/:userId/adjust", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/wallets/:userId/adjust", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const userId = Number(req.params.userId);
   const { type, amount, note } = req.body;
   if (!["credit", "debit"].includes(type)) { res.status(400).json({ error: "type must be credit or debit" }); return; }
@@ -365,7 +365,7 @@ router.post("/wallets/:userId/adjust", authMiddleware, requireRole("admin", "man
 });
 
 /** Adjust a user's BONUS wallet only (cash balances are never touched). */
-router.post("/wallets/:userId/bonus-adjust", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/wallets/:userId/bonus-adjust", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const userId = Number(req.params.userId);
   const { type, amount, note } = req.body;
   if (!["credit", "debit"].includes(type)) { res.status(400).json({ error: "type must be credit or debit" }); return; }
@@ -735,7 +735,7 @@ router.post("/users/:id/reset-password", authMiddleware, requireRole("admin"), a
 
 // ── Per-user wallet & transaction history (admin/manager) ────────────────────
 
-router.get("/users/:userId/wallet", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/users/:userId/wallet", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const userId = Number(req.params.userId);
   if (!Number.isInteger(userId) || userId <= 0) { res.status(400).json({ error: "Invalid userId" }); return; }
   const [wallet] = await db.select().from(walletsTable).where(eq(walletsTable.userId, userId)).limit(1);
@@ -748,7 +748,7 @@ router.get("/users/:userId/wallet", authMiddleware, requireRole("admin", "manage
   });
 });
 
-router.get("/users/:userId/transactions", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/users/:userId/transactions", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const userId = Number(req.params.userId);
   if (!Number.isInteger(userId) || userId <= 0) { res.status(400).json({ error: "Invalid userId" }); return; }
   const rawPage = Number(req.query.page);
@@ -945,7 +945,7 @@ async function createSuperInfluencerCode(): Promise<string> {
 }
 
 // Set or unset influencer status for a user
-router.patch("/users/:id/set-influencer", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/users/:id/set-influencer", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const userId = Number(req.params.id);
   if (!Number.isInteger(userId) || userId <= 0) {
     res.status(400).json({ error: "Invalid userId" });
@@ -982,7 +982,7 @@ router.patch("/users/:id/set-influencer", authMiddleware, requireRole("admin", "
 });
 
 // Set or unset super influencer status for a user
-router.patch("/users/:id/set-super-influencer", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/users/:id/set-super-influencer", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const userId = Number(req.params.id);
   if (!Number.isInteger(userId) || userId <= 0) {
     res.status(400).json({ error: "Invalid userId" });
@@ -1021,7 +1021,7 @@ router.patch("/users/:id/set-super-influencer", authMiddleware, requireRole("adm
 });
 
 // Set the personalised commission rate for a super influencer
-router.patch("/users/:id/super-influencer-rate", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/users/:id/super-influencer-rate", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const userId = Number(req.params.id);
   if (!Number.isInteger(userId) || userId <= 0) {
     res.status(400).json({ error: "Invalid userId" });

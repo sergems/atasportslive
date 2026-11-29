@@ -205,7 +205,7 @@ function Router() {
           {() => <ProtectedRoute allowedRoles={CE_ROLES} component={() => <AdminLayout><AdminAds /></AdminLayout>} />}
         </Route>
         <Route path="/admin/users">
-          {() => <ProtectedRoute allowedRoles={CE_ROLES} component={() => <AdminLayout><AdminUsers /></AdminLayout>} />}
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={() => <AdminLayout><AdminUsers /></AdminLayout>} />}
         </Route>
 
         {/* ── Admin panel — manager + admin only ────────────────────────── */}
@@ -213,16 +213,16 @@ function Router() {
           {() => <ProtectedRoute allowedRoles={MGR_ROLES} component={() => <AdminLayout><AdminStreams /></AdminLayout>} />}
         </Route>
         <Route path="/admin/games">
-          {() => <ProtectedRoute allowedRoles={MGR_ROLES} component={() => <AdminLayout><AdminGames /></AdminLayout>} />}
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={() => <AdminLayout><AdminGames /></AdminLayout>} />}
         </Route>
         <Route path="/admin/bets">
-          {() => <ProtectedRoute allowedRoles={MGR_ROLES} component={() => <AdminLayout><AdminBets /></AdminLayout>} />}
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={() => <AdminLayout><AdminBets /></AdminLayout>} />}
         </Route>
         <Route path="/admin/wallets">
-          {() => <ProtectedRoute allowedRoles={MGR_ROLES} component={() => <AdminLayout><AdminWallets /></AdminLayout>} />}
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={() => <AdminLayout><AdminWallets /></AdminLayout>} />}
         </Route>
         <Route path="/admin/withdrawals">
-          {() => <ProtectedRoute allowedRoles={MGR_ROLES} component={() => <AdminLayout><AdminWithdrawals /></AdminLayout>} />}
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={() => <AdminLayout><AdminWithdrawals /></AdminLayout>} />}
         </Route>
         <Route path="/admin/influencers">
           {() => <ProtectedRoute allowedRoles={MGR_ROLES} component={() => <AdminLayout><AdminInfluencers /></AdminLayout>} />}

@@ -43,7 +43,7 @@ const toPublicUser = (
 });
 
 // ── List users ───────────────────────────────────────────────────────────────
-router.get("/", authMiddleware, requireRole("admin", "manager", "content_editor"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const page       = Number(req.query.page)  || 1;
   const limit      = Number(req.query.limit) || 20;
   const search     = req.query.search     as string | undefined;
@@ -155,7 +155,7 @@ router.patch("/:id", authMiddleware, async (req: AuthRequest, res): Promise<void
 });
 
 // ── Update role ──────────────────────────────────────────────────────────────
-router.patch("/:id/role", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/:id/role", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const id = Number(req.params.id);
   const { role } = req.body;
 
@@ -193,7 +193,7 @@ router.patch("/:id/role", authMiddleware, requireRole("admin", "manager"), async
 });
 
 // ── Suspend / reactivate ─────────────────────────────────────────────────────
-router.patch("/:id/suspend", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/:id/suspend", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const id = Number(req.params.id);
   const { suspended } = req.body;
 
@@ -216,7 +216,7 @@ router.patch("/:id/suspend", authMiddleware, requireRole("admin", "manager"), as
 });
 
 // ── Payout method (admin/manager can edit any user below their level) ─────────
-router.patch("/:id/payout-method", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/:id/payout-method", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const id = Number(req.params.id);
   const { payoutMethod, payoutAccount } = req.body;
   const validMethods = ["mtn_momo", "airtel_money", "btc_binance"];
@@ -242,7 +242,7 @@ router.patch("/:id/payout-method", authMiddleware, requireRole("admin", "manager
   res.json({ ...toPublicUser(user), payoutMethod, payoutAccount: payoutAccount.trim() });
 });
 
-router.get("/:id/payout-method", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+router.get("/:id/payout-method", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const id = Number(req.params.id);
 
   // Enforce hierarchy: manager cannot read payout data of an admin

@@ -62,7 +62,7 @@
         "android.permission.USE_FINGERPRINT",
         "com.android.vending.BILLING"
       ],
-      "versionCode": 5
+      "versionCode": 6
     },
     "web": {
       "favicon": "./assets/favicon.png"
