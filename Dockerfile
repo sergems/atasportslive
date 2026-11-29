@@ -42,7 +42,7 @@ RUN pnpm --filter @workspace/api-server run build
 
 # Build frontend (Vite → artifacts/ata-platform/dist/public)
 # PORT and BASE_PATH are validated at vite.config.ts load time even for builds
-RUN PORT=3000 BASE_PATH=/ pnpm --filter @workspace/ata-platform run build
+RUN NODE_OPTIONS=--max-old-space-size=2048 PORT=3000 BASE_PATH=/ pnpm --filter @workspace/ata-platform run build
 
 # -----------------------------------------------------------------------------
 # Stage 4 — migrate: run drizzle-kit schema push before the API boots
