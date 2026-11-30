@@ -3,7 +3,7 @@ import { Link } from 'wouter';
 import { useSEO } from '@/lib/seo';
 import {
   Apple, Bell, ChevronLeft, CreditCard, Download, Fingerprint,
-  Layers, Play, Radio, ShieldCheck, Smartphone, Sparkles, Wallet,
+  Layers, Mail, Play, Radio, ShieldCheck, Smartphone, Sparkles, Trash2, Wallet,
 } from 'lucide-react';
 
 const SCREENS = [
@@ -167,6 +167,52 @@ export default function AppLanding() {
         </div>
       </section>
 
+      {/* Account deletion */}
+      <section id="account-deletion" className="mx-auto max-w-5xl px-5 pb-16 scroll-mt-24">
+        <div className="rounded-3xl border border-slate-800 bg-slate-900/60 p-6 sm:p-8">
+          <div className="flex items-start gap-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-500/10 text-red-400">
+              <Trash2 className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-red-400">Account &amp; data</p>
+              <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Delete your account</h2>
+              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
+                You can request deletion of your ATA Sports Live account and associated data at any time.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-8 grid gap-4 md:grid-cols-2">
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-5">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Smartphone className="h-4 w-4 text-teal-400" /> Delete in the app
+              </h3>
+              <p className="mt-3 text-sm leading-relaxed text-slate-400">
+                Open the ATA Sports Live app, go to <span className="font-medium text-slate-200">More → Profile → Delete Account</span>, and confirm.
+                Your account and associated personal data will be removed or anonymised as described in our{' '}
+                <Link href="/app/privacy" className="text-teal-400 hover:underline">App Privacy Policy</Link>.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/40 p-5">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Mail className="h-4 w-4 text-teal-400" /> Request by email
+              </h3>
+              <p className="mt-3 text-sm leading-relaxed text-slate-400">
+                If you can’t access the app, send us a deletion request and include the email address or phone number on your account.
+              </p>
+              <a
+                href="mailto:info@atasportslive.com?subject=Account%20Deletion%20Request&body=Hello%20ATA%20Sports%20Live%2C%0A%0AI%20would%20like%20to%20request%20deletion%20of%20my%20account%20and%20associated%20data.%0A%0ARegistered%20email%20or%20phone%20number%3A%20%0AReason%20(optional)%3A%20%0A%0AThank%20you."
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-red-500/10 px-4 py-2.5 text-sm font-semibold text-red-300 transition-colors hover:bg-red-500/20"
+              >
+                <Mail className="h-4 w-4" /> Request account deletion
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Download CTA */}
       <section className="mx-auto max-w-7xl px-5 pb-16">
         <div className="relative overflow-hidden rounded-3xl border border-teal-400/20 bg-gradient-to-br from-slate-900 via-teal-900/30 to-slate-900 px-6 py-14 text-center">
@@ -186,7 +232,7 @@ export default function AppLanding() {
             <div className="mt-8 flex flex-wrap justify-center gap-x-6 gap-y-2 text-xs text-slate-500">
               <Link href="/app/privacy" className="hover:text-teal-400">App Privacy Policy</Link>
               <Link href="/app/terms" className="hover:text-teal-400">App Terms &amp; Conditions</Link>
-              <span>Account deletion &amp; permissions included</span>
+              <a href="#account-deletion" className="hover:text-teal-400">Account deletion &amp; permissions included</a>
             </div>
           </div>
         </div>
