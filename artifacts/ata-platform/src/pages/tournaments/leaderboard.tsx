@@ -13,9 +13,24 @@ import {
 } from './components';
 
 const PODIUM = [
-  { label: '1st', icon: '🥇', ring: 'border-amber-400/50 bg-amber-400/10', text: 'text-amber-300' },
-  { label: '2nd', icon: '🥈', ring: 'border-slate-400/40 bg-slate-400/10', text: 'text-slate-300' },
-  { label: '3rd', icon: '🥉', ring: 'border-orange-600/50 bg-orange-600/10', text: 'text-orange-400' },
+  {
+    label: '1st',
+    image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Simple_gold_cup.svg',
+    ring: 'border-amber-400/50 bg-amber-400/10',
+    text: 'text-amber-300',
+  },
+  {
+    label: '2nd',
+    image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Simple_silver_cup.svg',
+    ring: 'border-slate-400/40 bg-slate-400/10',
+    text: 'text-slate-300',
+  },
+  {
+    label: '3rd',
+    image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Simple_bronze_cup.svg',
+    ring: 'border-orange-600/50 bg-orange-600/10',
+    text: 'text-orange-400',
+  },
 ];
 
 export default function TournamentLeaderboard() {
@@ -141,7 +156,11 @@ export default function TournamentLeaderboard() {
                     >
                       <div className="flex items-center justify-between">
                         <span className={`text-xs font-bold uppercase tracking-wider ${podium.text}`}>{podium.label}</span>
-                        <span className="text-xl">{podium.icon}</span>
+                        <img
+                          src={podium.image}
+                          alt={`${podium.label} trophy`}
+                          className="h-9 w-9 object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.5)]"
+                        />
                       </div>
                       {row ? (
                         <>
