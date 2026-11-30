@@ -143,7 +143,7 @@ export default function TournamentsIndex() {
   return (
     <div className="space-y-6">
       <PageHeader
-        icon={Trophy}
+        icon={null}
         eyebrow="Compete"
         title="Tournaments"
         description="Register for upcoming competitions, follow every frame live and see who tops the table."

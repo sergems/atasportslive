@@ -41,7 +41,7 @@ export function PageHeader({
   description,
   actions,
 }: {
-  icon?: React.ElementType;
+  icon?: React.ElementType | null;
   eyebrow?: string;
   title: string;
   description?: string;
@@ -50,9 +50,11 @@ export function PageHeader({
   return (
     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
       <div className="flex items-start gap-3">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-teal-500/30 bg-teal-500/10">
-          <Icon className="h-5 w-5 text-teal-400" />
-        </div>
+        {Icon && (
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-teal-500/30 bg-teal-500/10">
+            <Icon className="h-5 w-5 text-teal-400" />
+          </div>
+        )}
         <div className="min-w-0">
           {eyebrow && (
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-400 mb-1">{eyebrow}</p>
