@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'wouter';
 import { Navbar } from './Navbar';
 import { useWebSocket } from '@/hooks/use-websocket';
-import { MapPin, Phone, Mail, Home, Radio, Film, Swords, Wallet, LogIn, LogOut, LayoutDashboard, ShieldCheck, ChevronUp, ArrowUpRight } from 'lucide-react';
+import { MapPin, Phone, Mail, Home, Radio, Film, Swords, Wallet, LogIn, LogOut, LayoutDashboard, ShieldCheck, ChevronUp, ArrowUpRight, Trophy } from 'lucide-react';
 import { FaFacebook, FaYoutube, FaInstagram, FaWhatsapp } from 'react-icons/fa';
 import { FaXTwitter, FaTiktok } from 'react-icons/fa6';
 import ataLogo from '@assets/ATA_logo_1781543559550.png';
@@ -37,6 +37,7 @@ function MobileBottomNav() {
       ...(ch2Live ? [{ href: '/live-2', label: 'Live 2', icon: Radio, pulse: true }] : []),
       ...(ch3Live ? [{ href: '/live-3', label: 'Live 3', icon: Radio, pulse: true }] : []),
       { href: '/streams',   label: 'Streams', icon: Film },
+      { href: '/tournaments', label: 'Tournaments', icon: Trophy },
       { href: '/games',     label: 'Games',   icon: Swords },
       { href: '/wallet',    label: 'Wallet',  icon: Wallet },
       ...(canAccessFinance ? [{ href: '/finance/dashboard', label: 'Finance', icon: ArrowUpRight }] : []),
@@ -86,6 +87,7 @@ function MobileBottomNav() {
     ...(ch2Live ? [{ href: '/live-2', label: 'Live 2', icon: Radio, pulse: true }] : []),
     ...(ch3Live ? [{ href: '/live-3', label: 'Live 3', icon: Radio, pulse: true }] : []),
     { href: '/streams', label: 'Streams', icon: Film },
+    { href: '/tournaments', label: 'Tournaments', icon: Trophy },
   ];
 
   return (
@@ -344,6 +346,7 @@ export function RootLayout({ children }: { children: React.ReactNode }) {
 
           {/* Policy Links + Copyright */}
           <div className="mt-10 pt-4 border-t border-slate-800 flex flex-wrap gap-x-4 gap-y-1 justify-center items-center text-xs text-slate-500 text-center">
+            <Link href="/tournaments" className="hover:text-slate-300 transition-colors">Tournament</Link>
             <Link href="/terms" className="hover:text-slate-300 transition-colors">Terms and Conditions</Link>
             <Link href="/privacy-policy" className="hover:text-slate-300 transition-colors">Privacy Policy</Link>
             <Link href="/refund-policy" className="hover:text-slate-300 transition-colors">Refund Policy</Link>

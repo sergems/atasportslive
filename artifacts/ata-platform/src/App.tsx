@@ -59,6 +59,13 @@ import Terms from "@/pages/terms";
 import AppLanding from "@/pages/app";
 import AppPrivacy from "@/pages/app-privacy";
 import AppTerms from "@/pages/app-terms";
+import Tournaments from "@/pages/tournaments";
+import TournamentDetail from "@/pages/tournaments/[slug]";
+import TournamentMy from "@/pages/tournaments/my";
+import TournamentLive from "@/pages/tournaments/live";
+import TournamentLeaderboard from "@/pages/tournaments/leaderboard";
+import TournamentAdmin from "@/pages/tournaments/admin/[id]";
+import CreateTournament from "@/pages/tournaments/admin/create";
 
 // Role sets used by route guards
 const CE_ROLES  = ['admin', 'manager', 'content_editor']; // content editor and above
@@ -259,6 +266,24 @@ function Router() {
         <Route path="/finance/withdrawals">
           {() => <ProtectedRoute allowedRoles={FIN_ROLES} allowFinanceAccess component={() => <FinanceLayout><FinanceWithdrawals /></FinanceLayout>} />}
         </Route>
+
+        {/* ── Tournaments — static paths before /tournaments/:slug ─────────── */}
+        <Route path="/tournaments" component={Tournaments} />
+        <Route path="/tournaments/live" component={TournamentLive} />
+        <Route path="/tournaments/leaderboard" component={TournamentLeaderboard} />
+        <Route path="/tournaments/my">
+          {() => <ProtectedRoute component={TournamentMy} />}
+        </Route>
+        <Route path="/tournaments/admin">
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={TournamentAdmin} />}
+        </Route>
+        <Route path="/tournaments/admin/create">
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={CreateTournament} />}
+        </Route>
+        <Route path="/tournaments/admin/:id">
+          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={TournamentAdmin} />}
+        </Route>
+        <Route path="/tournaments/:slug" component={TournamentDetail} />
 
         <Route component={NotFound} />
       </Switch>

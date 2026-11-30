@@ -20,6 +20,7 @@ import reactionsRouter from "./reactions";
 import subscriptionsRouter from "./subscriptions";
 import influencersRouter from "./influencers";
 import webhooksRouter from "./webhooks";
+import tournamentsRouter from "./tournaments";
 
 const router: IRouter = Router();
 
@@ -44,5 +45,6 @@ router.use("/promotions", promotionsRouter);
 router.use("/subscriptions", subscriptionsRouter);
 router.use("/influencers", influencersRouter);
 router.use("/webhooks", webhooksRouter);
+router.use("/tournaments", tournamentsRouter);
 
 export default router;

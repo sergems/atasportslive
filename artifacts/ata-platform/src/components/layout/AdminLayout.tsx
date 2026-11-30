@@ -29,6 +29,8 @@ import {
   Star,
   MessageSquare,
   FolderOpen,
+  ShieldCheck,
+  Plus,
 } from 'lucide-react';
 
 function usePendingWithdrawalCount() {
@@ -134,6 +136,13 @@ const navItems: NavItem[] = [
       { href: '/admin/influencers', label: 'Influencers', icon: Star, minLevel: 3 },
       { href: '/admin/promotions', label: 'Promotions', icon: Gift, minLevel: 3 },
       { href: '/admin/vouchers', label: 'Vouchers', icon: Ticket, minLevel: 3 },
+    ],
+  },
+  {
+    label: 'Tournament', icon: Trophy, minLevel: 3,
+    children: [
+      { href: '/tournaments/admin', label: 'Tournament Centre', icon: ShieldCheck, minLevel: 3 },
+      { href: '/tournaments/admin/create', label: 'Create Tournament', icon: Plus, minLevel: 3 },
     ],
   },
   { href: '/admin/settings', label: 'Settings', icon: Settings, minLevel: 3 },
