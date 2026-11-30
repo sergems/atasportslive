@@ -59,6 +59,7 @@ import Terms from "@/pages/terms";
 import AppLanding from "@/pages/app";
 import AppPrivacy from "@/pages/app-privacy";
 import AppTerms from "@/pages/app-terms";
+import AppDeleteAccount from "@/pages/app-delete-account";
 import Tournaments from "@/pages/tournaments";
 import TournamentDetail from "@/pages/tournaments/[slug]";
 import TournamentMy from "@/pages/tournaments/my";
@@ -165,6 +166,7 @@ function Router() {
         <Route path="/app" component={AppLanding} />
         <Route path="/app/privacy" component={AppPrivacy} />
         <Route path="/app/terms" component={AppTerms} />
+        <Route path="/app/delete-account" component={AppDeleteAccount} />
 
         {/* ── Authenticated user routes ──────────────────────────────────── */}
         <Route path="/games">

@@ -84,8 +84,10 @@ export default function AppPrivacy() {
             <li>Type <strong className="text-white">DELETE</strong> to confirm. You can still go back at this point — nothing is removed until you press <strong className="text-white">Delete my account</strong>.</li>
           </ul>
           <p className="mt-3">
-            Alternatively, email <a href="mailto:info@atasportslive.com" className="text-teal-400 hover:underline">info@atasportslive.com</a>
-            with the subject &ldquo;Account Deletion&rdquo; and the email address linked to your account. We may ask you to confirm
+            Alternatively, submit the{' '}
+            <a href="/app/delete-account" className="text-teal-400 hover:underline">account deletion request form</a>
+            {' '}or email <a href="mailto:info@atasportslive.com" className="text-teal-400 hover:underline">info@atasportslive.com</a>
+            {' '}with the subject &ldquo;Account Deletion&rdquo; and the email address linked to your account. We may ask you to confirm
             ownership before proceeding.
           </p>
           <p className="mt-3">

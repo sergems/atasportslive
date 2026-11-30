@@ -21,6 +21,7 @@ import subscriptionsRouter from "./subscriptions";
 import influencersRouter from "./influencers";
 import webhooksRouter from "./webhooks";
 import tournamentsRouter from "./tournaments";
+import accountDeletionRouter from "./account-deletion";
 
 const router: IRouter = Router();
 
@@ -46,5 +47,6 @@ router.use("/subscriptions", subscriptionsRouter);
 router.use("/influencers", influencersRouter);
 router.use("/webhooks", webhooksRouter);
 router.use("/tournaments", tournamentsRouter);
+router.use("/account-deletion", accountDeletionRouter);
 
 export default router;

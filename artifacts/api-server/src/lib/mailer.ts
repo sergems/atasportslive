@@ -78,6 +78,9 @@ export async function sendMail(opts: {
 
 // ── Email templates ──────────────────────────────────────────────
 
+const esc = (s: string) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] ?? c));
+
 const BASE = (content: string) => `
 <!DOCTYPE html>
 <html>
@@ -210,5 +213,28 @@ export const templates = {
       </div>
       <p>Keep playing — check out upcoming matches and place your next bet!</p>
       <a class="cta" href="https://atasportslive.com/games">View Games →</a>
+    `),
+
+  accountDeletionRequest: (opts: {
+    name: string;
+    email: string;
+    phone?: string;
+    reason?: string;
+    details?: string;
+    submittedAt: string;
+  }) =>
+    BASE(`
+      <h2>Account Deletion Request</h2>
+      <p>A user has requested deletion of their ATA Sports Live account and associated data.</p>
+      <div class="info-box">
+        <div class="info-row"><span class="info-label">Name</span><span class="info-value">${esc(opts.name)}</span></div>
+        <div class="info-row"><span class="info-label">Email</span><span class="info-value">${esc(opts.email)}</span></div>
+        ${opts.phone ? `<div class="info-row"><span class="info-label">Phone</span><span class="info-value">${esc(opts.phone)}</span></div>` : ""}
+        <div class="info-row"><span class="info-label">Submitted</span><span class="info-value">${esc(opts.submittedAt)}</span></div>
+      </div>
+      ${opts.reason ? `<p><strong style="color:#e2e8f0">Reason:</strong> ${esc(opts.reason)}</p>` : ""}
+      ${opts.details ? `<p><strong style="color:#e2e8f0">Additional details:</strong> ${esc(opts.details)}</p>` : ""}
+      <hr />
+      <p style="font-size:12px;color:#64748b">Verify the requester's identity before deleting any account or data. Follow the normal account deletion and data retention process.</p>
     `),
 };
