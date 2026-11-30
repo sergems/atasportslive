@@ -129,9 +129,10 @@ export function Navbar() {
     ...(!isAuthenticated ? [
       { href: '/streams', label: 'Events', pulse: false },
       { href: '/upcoming', label: 'Upcoming', pulse: false },
+      { href: '/highlights', label: 'Highlights', pulse: false },
+      { href: '/fixtures', label: 'Fixtures', pulse: false },
     ] : []),
-    { href: '/highlights', label: 'Highlights', pulse: false },
-    { href: '/fixtures', label: 'Fixtures', pulse: false },
+    { href: '/tournaments', label: 'Tournament', pulse: false },
     ...(isAuthenticated ? [{ href: '/games', label: 'Predictions', pulse: false }] : []),
   ].filter(() => !isFinanceOnly);
 
@@ -165,7 +166,7 @@ export function Navbar() {
               </Link>
             );
           })}
-          {!isFinanceOnly && (
+          {!isAuthenticated && !isFinanceOnly && (
             <a
               href="https://shop.atasportslive.com/"
               target="_blank"
