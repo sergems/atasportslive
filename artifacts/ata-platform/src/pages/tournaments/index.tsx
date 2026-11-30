@@ -115,6 +115,7 @@ export default function TournamentsIndex() {
 
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
+  const visibleFilters = isAdmin ? FILTERS : FILTERS.filter((f) => f.value !== 'draft');
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['tournaments', 'list'],
@@ -180,7 +181,7 @@ export default function TournamentsIndex() {
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
         <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-          {FILTERS.map(({ value, label }) => (
+          {visibleFilters.map(({ value, label }) => (
             <button
               key={value}
               onClick={() => setFilter(value)}

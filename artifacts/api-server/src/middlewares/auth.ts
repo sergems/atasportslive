@@ -15,10 +15,11 @@ export interface AuthRequest extends Request {
   userEmail?: string;
 }
 
-export function authMiddleware(req: AuthRequest, res: Response, next: NextFunction): void {
+function resolveAuth(req: AuthRequest, res: Response, next: NextFunction, required: boolean): void {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith("Bearer ")) {
-    res.status(401).json({ error: "No token provided" });
+    if (required) res.status(401).json({ error: "No token provided" });
+    else next();
     return;
   }
 
@@ -27,23 +28,25 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
   try {
     payload = jwt.verify(token, JWT_SECRET) as { userId: number; role: string; sv?: string };
   } catch {
-    res.status(401).json({ error: "Invalid or expired token" });
+    if (required) res.status(401).json({ error: "Invalid or expired token" });
+    else next();
     return;
   }
 
-  // Every token must carry a session version matching the DB record. This is
-  // what makes logout and account deletion revoke all sessions immediately.
   if (!payload.sv) {
-    res.status(401).json({ error: "Session expired — please log in again" });
+    if (required) res.status(401).json({ error: "Session expired — please log in again" });
+    else next();
     return;
   }
+
   db.select({ sessionToken: usersTable.sessionToken })
     .from(usersTable)
     .where(eq(usersTable.id, payload.userId))
     .limit(1)
     .then(([user]: any[]) => {
       if (!user || !user.sessionToken || user.sessionToken !== payload.sv) {
-        res.status(401).json({ error: "Session expired — please log in again" });
+        if (required) res.status(401).json({ error: "Session expired — please log in again" });
+        else next();
         return;
       }
       req.userId = payload.userId;
@@ -51,8 +54,17 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
       next();
     })
     .catch(() => {
-      res.status(500).json({ error: "Internal error" });
+      if (required) res.status(500).json({ error: "Internal error" });
+      else next();
     });
+}
+
+export function authMiddleware(req: AuthRequest, res: Response, next: NextFunction): void {
+  resolveAuth(req, res, next, true);
+}
+
+export function optionalAuthMiddleware(req: AuthRequest, res: Response, next: NextFunction): void {
+  resolveAuth(req, res, next, false);
 }
 
 export function requireRole(...roles: string[]) {

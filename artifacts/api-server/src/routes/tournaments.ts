@@ -16,7 +16,7 @@ import {
   type TournamentChat,
 } from "@workspace/db";
 import { eq, sql, desc, asc, and, or, inArray } from "drizzle-orm";
-import { authMiddleware, requireRole, type AuthRequest } from "../middlewares/auth";
+import { authMiddleware, optionalAuthMiddleware, requireRole, type AuthRequest } from "../middlewares/auth";
 import { notify } from "../lib/notify";
 import {
   runDraw,
@@ -441,12 +441,27 @@ async function maybeCompleteTournament(tournament: Tournament): Promise<void> {
   }
 }
 
+const canSeeDrafts = (req: AuthRequest) => req.userRole === "admin" || req.userRole === "manager";
+
+const assertTournamentVisible = (req: AuthRequest, res: any, tournament: Tournament | null): tournament is Tournament => {
+  if (!tournament) {
+    res.status(404).json({ error: "Tournament not found" });
+    return false;
+  }
+  if (tournament.status === "draft" && !canSeeDrafts(req)) {
+    res.status(404).json({ error: "Tournament not found" });
+    return false;
+  }
+  return true;
+};
+
 // ── Public reads ──────────────────────────────────────────────────────────────
 
-router.get("/", async (_req, res): Promise<void> => {
+router.get("/", optionalAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const rows = await db.select().from(tournamentsTable).orderBy(desc(tournamentsTable.createdAt));
+  const visible = canSeeDrafts(req) ? rows : rows.filter((t) => t.status !== "draft");
   const tournaments = await Promise.all(
-    rows.map(async (t) => {
+    visible.map(async (t) => {
       const [{ players }] = await db
         .select({ players: sql<number>`count(*)` })
         .from(tournamentRegistrationsTable)
@@ -457,17 +472,14 @@ router.get("/", async (_req, res): Promise<void> => {
   res.json({ tournaments });
 });
 
-router.get("/:id/bracket", async (req, res): Promise<void> => {
+router.get("/:id/bracket", optionalAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) {
     res.status(400).json({ error: "Invalid tournament id" });
     return;
   }
   const tournament = await findTournamentById(id);
-  if (!tournament) {
-    res.status(404).json({ error: "Tournament not found" });
-    return;
-  }
+  if (!assertTournamentVisible(req, res, tournament)) return;
   const matches = await db
     .select()
     .from(tournamentMatchesTable)
@@ -483,17 +495,14 @@ router.get("/:id/bracket", async (req, res): Promise<void> => {
   res.json({ rounds });
 });
 
-router.get("/:id/scores", async (req, res): Promise<void> => {
+router.get("/:id/scores", optionalAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) {
     res.status(400).json({ error: "Invalid tournament id" });
     return;
   }
   const tournament = await findTournamentById(id);
-  if (!tournament) {
-    res.status(404).json({ error: "Tournament not found" });
-    return;
-  }
+  if (!assertTournamentVisible(req, res, tournament)) return;
   const rows = await db
     .select()
     .from(tournamentMatchesTable)
@@ -508,17 +517,14 @@ router.get("/:id/scores", async (req, res): Promise<void> => {
   res.json({ matches: rows.map(toMatch) });
 });
 
-router.get("/:id/leaderboard", async (req, res): Promise<void> => {
+router.get("/:id/leaderboard", optionalAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) {
     res.status(400).json({ error: "Invalid tournament id" });
     return;
   }
   const tournament = await findTournamentById(id);
-  if (!tournament) {
-    res.status(404).json({ error: "Tournament not found" });
-    return;
-  }
+  if (!assertTournamentVisible(req, res, tournament)) return;
   const regs = await allRegistrations(id);
   const matches = await db
     .select()
@@ -1462,12 +1468,10 @@ router.post("/:id/broadcast", authMiddleware, requireRole("admin"), async (req: 
 });
 
 // Registered last: `/:slug` would otherwise shadow `/my` and other single-segment routes.
-router.get("/:slug", async (req, res): Promise<void> => {
+router.get("/:slug", optionalAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const tournament = await findTournamentBySlug(String(req.params.slug));
-  if (!tournament) {
-    res.status(404).json({ error: "Tournament not found" });
-    return;
-  }
+  if (!assertTournamentVisible(req, res, tournament)) return;
+
   const [{ players }] = await db
     .select({ players: sql<number>`count(*)` })
     .from(tournamentRegistrationsTable)
@@ -1484,31 +1488,18 @@ router.get("/:slug", async (req, res): Promise<void> => {
     );
 
   let registration: ReturnType<typeof toRegistration> | undefined;
-  const authHeader = req.headers.authorization;
-  if (authHeader?.startsWith("Bearer ")) {
-    // Anonymous readers still get the public payload; an authenticated reader
-    // additionally gets their own registration (decoded without failing the
-    // request if the token is stale).
-    try {
-      const jwt = (await import("jsonwebtoken")).default;
-      const secret = process.env.SESSION_SECRET || process.env.JWT_SECRET || "";
-      const payload = jwt.verify(authHeader.split(" ")[1], secret) as { userId?: number };
-      if (payload.userId) {
-        const [reg] = await db
-          .select()
-          .from(tournamentRegistrationsTable)
-          .where(
-            and(
-              eq(tournamentRegistrationsTable.tournamentId, tournament.id),
-              eq(tournamentRegistrationsTable.userId, payload.userId),
-            ),
-          )
-          .limit(1);
-        if (reg) registration = toRegistration(reg);
-      }
-    } catch {
-      // ignore invalid/expired token on a public route
-    }
+  if (req.userId) {
+    const [reg] = await db
+      .select()
+      .from(tournamentRegistrationsTable)
+      .where(
+        and(
+          eq(tournamentRegistrationsTable.tournamentId, tournament.id),
+          eq(tournamentRegistrationsTable.userId, req.userId),
+        ),
+      )
+      .limit(1);
+    if (reg) registration = toRegistration(reg);
   }
 
   res.json({

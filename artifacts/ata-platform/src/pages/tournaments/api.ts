@@ -183,12 +183,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 export const tournamentApi = {
-  list: () => request<TournamentListData>(''),
-  detail: (slugOrId: string | number, auth = false) =>
+  list: () => request<TournamentListData>('', { auth: true }),
+  detail: (slugOrId: string | number, auth = true) =>
     request<TournamentDetailData>(`/${encodeURIComponent(String(slugOrId))}`, { auth }),
-  bracket: (id: number | string) => request<BracketData>(`/${id}/bracket`),
-  scores: (id: number | string) => request<ScoresData>(`/${id}/scores`),
-  leaderboard: (id: number | string) => request<LeaderboardData>(`/${id}/leaderboard`),
+  bracket: (id: number | string) => request<BracketData>(`/${id}/bracket`, { auth: true }),
+  scores: (id: number | string) => request<ScoresData>(`/${id}/scores`, { auth: true }),
+  leaderboard: (id: number | string) => request<LeaderboardData>(`/${id}/leaderboard`, { auth: true }),
   my: () => request<MyTournamentsData>('/my', { auth: true }),
   myForTournament: (id: number | string) =>
     request<MyTournamentData>(`/${id}/my`, { auth: true }),
