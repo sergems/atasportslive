@@ -3,8 +3,8 @@ import { Link, useLocation, useParams } from 'wouter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, Ban, Check, CheckCircle2, ClipboardList,
-  CreditCard, Edit3, ExternalLink, ListOrdered, Megaphone, Plus, Radio,
-  RefreshCw, Save, Send, ShieldCheck, Swords, Table2, Trophy, Users,
+  CreditCard, Edit3, ExternalLink, Eye, EyeOff, ListOrdered, Megaphone, Plus, Radio,
+  RefreshCw, Save, Send, ShieldCheck, Swords, Table2, Trash2, Trophy, Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -75,6 +75,7 @@ export default function TournamentAdmin() {
   const [assignValues, setAssignValues] = useState<Record<number, { tableNo: string; umpireId: string; scheduledAt: string }>>({});
   const [scoreValues, setScoreValues] = useState<Record<number, { scoreA: string; scoreB: string }>>({});
   const [walkoverWinner, setWalkoverWinner] = useState<Record<number, string>>({});
+  const [showPendingDrawsOnly, setShowPendingDrawsOnly] = useState(true);
 
   useEffect(() => {
     if (tournament) setEditForm(toForm(tournament));
@@ -166,11 +167,14 @@ export default function TournamentAdmin() {
 
   /* ── Index view (no tournament selected) ─────────────────────────────── */
   if (!tournamentId) {
+    const isPendingDraw = (t: any) => Number(t.matches ?? 0) === 0 && Number(t.paidPlayers ?? t.players ?? 0) >= 2 && ['open', 'closed', 'in_progress'].includes(String(t.status));
+    const pendingDraws = tournaments.filter(isPendingDraw);
+    const visibleTournaments = showPendingDrawsOnly ? pendingDraws : tournaments;
     const counts = {
       total: tournaments.length,
+      pendingDraws: pendingDraws.length,
       open: tournaments.filter((t) => t.status === 'open').length,
       live: tournaments.filter((t) => t.status === 'in_progress').length,
-      completed: tournaments.filter((t) => t.status === 'completed').length,
     };
 
     return (
@@ -200,54 +204,38 @@ export default function TournamentAdmin() {
             />
             <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <StatBox icon={Trophy} label="Total" value={counts.total} />
+              <StatBox icon={ListOrdered} label="Pending draws" value={counts.pendingDraws} accent="text-amber-400" />
               <StatBox icon={CheckCircle2} label="Open" value={counts.open} accent="text-emerald-400" />
               <StatBox icon={Radio} label="Live now" value={counts.live} accent="text-red-400" />
-              <StatBox icon={Users} label="Completed" value={counts.completed} accent="text-amber-400" />
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <Link href="/tournaments/admin/create">
-            <div className="group flex h-full items-center gap-4 rounded-xl border border-teal-500/20 bg-teal-500/5 p-4 transition-colors hover:border-teal-400/50 hover:bg-teal-500/10">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-500/15 text-teal-400"><Plus className="h-5 w-5" /></div>
-              <div><p className="text-sm font-bold text-white">Create tournament</p><p className="text-xs text-slate-400">Set format, fee, dates and rules</p></div>
-            </div>
-          </Link>
-          <Link href="/tournaments/live">
-            <div className="group flex h-full items-center gap-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4 transition-colors hover:border-red-400/40">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-500/10 text-red-400"><Radio className="h-5 w-5" /></div>
-              <div><p className="text-sm font-bold text-white">Live scores</p><p className="text-xs text-slate-400">Follow every frame in real time</p></div>
-            </div>
-          </Link>
-          <Link href="/tournaments/leaderboard">
-            <div className="group flex h-full items-center gap-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4 transition-colors hover:border-amber-400/40">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400"><Trophy className="h-5 w-5" /></div>
-              <div><p className="text-sm font-bold text-white">Leaderboard</p><p className="text-xs text-slate-400">Standings, results and prizes</p></div>
-            </div>
-          </Link>
-        </div>
-
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">Tournaments ({tournaments.length})</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button onClick={() => setShowPendingDrawsOnly(true)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${showPendingDrawsOnly ? 'border-amber-500/50 bg-amber-500/15 text-amber-400' : 'border-slate-700 bg-slate-900 text-slate-400'}`}>Pending Draws ({pendingDraws.length})</button>
+              <button onClick={() => setShowPendingDrawsOnly(false)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${!showPendingDrawsOnly ? 'border-teal-500/50 bg-teal-500/15 text-teal-400' : 'border-slate-700 bg-slate-900 text-slate-400'}`}>All tournaments ({tournaments.length})</button>
+            </div>
             <Link href="/tournaments/admin/create" className="text-xs font-semibold text-teal-400 hover:text-teal-300">+ New tournament</Link>
           </div>
           {listQuery.isLoading ? (
             <LoadingBlock rows={4} />
           ) : listQuery.isError ? (
             <ErrorBlock message={errorMessage(listQuery.error)} onRetry={() => listQuery.refetch()} />
-          ) : tournaments.length === 0 ? (
-            <EmptyBlock icon={Trophy} title="No tournaments yet" description="Create your first tournament to get started." />
+          ) : visibleTournaments.length === 0 ? (
+            <EmptyBlock icon={Trophy} title={showPendingDrawsOnly ? 'No pending draws' : 'No tournaments yet'} description={showPendingDrawsOnly ? 'Tournaments ready for draw will appear here.' : 'Create your first tournament to get started.'} />
           ) : (
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-              {tournaments.map((t) => (
+              {visibleTournaments.map((t: any) => (
                 <Card key={t.id} className="group border-slate-800 bg-slate-900/70 transition-colors hover:border-teal-500/40">
                   <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
                     <div className="min-w-0 space-y-1.5">
                       <p className="truncate text-base font-bold text-white group-hover:text-teal-300">{t.name}</p>
                       <div className="flex flex-wrap items-center gap-2">
                         <StatusBadge status={t.status ?? 'draft'} />
+                        {isPendingDraw(t) && <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-400">Pending draw</Badge>}
+                        {t.publicVisible === false && <Badge variant="outline" className="border-slate-600/40 bg-slate-700/20 text-[10px] text-slate-400">Hidden</Badge>}
                         <span className="text-[11px] text-slate-500">{pretty(t.sport)} · {pretty(t.format)} · {money(t.entryFee)}</span>
                       </div>
                     </div>
@@ -419,6 +407,49 @@ export default function TournamentAdmin() {
                   )}
                 </CardContent>
               </Card>
+
+              <Card className="border-slate-800 bg-slate-900/70">
+                <CardHeader className="border-b border-slate-800 pb-3">
+                  <CardTitle className="flex items-center gap-2 text-sm text-white">
+                    {tournament?.publicVisible === false ? <EyeOff className="h-4 w-4 text-amber-400" /> : <Eye className="h-4 w-4 text-teal-400" />}
+                    Visibility &amp; danger zone
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 pt-4">
+                  <p className="text-xs text-slate-400">
+                    {tournament?.publicVisible === false
+                      ? 'This tournament is hidden from everyone except admins.'
+                      : 'This tournament is visible to users based on its status.'}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void run(() => tournamentApi.setVisibility(tournamentId, tournament?.publicVisible === false), tournament?.publicVisible === false ? 'Tournament is now visible to users.' : 'Tournament hidden from non-admin users.')}
+                      className="border-slate-700 bg-slate-900 text-slate-200"
+                    >
+                      {tournament?.publicVisible === false ? <><Eye className="h-4 w-4 mr-1" /> Show to users</> : <><EyeOff className="h-4 w-4 mr-1" /> Hide from users</>}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(`Delete "${tournament?.name ?? 'this tournament'}"? This removes registrations, matches, chats, and photos. This cannot be undone.`)) return;
+                        setBusy(true);
+                        tournamentApi.delete(tournamentId)
+                          .then(() => { toast.success('Tournament deleted.'); queryClient.invalidateQueries({ queryKey: ['tournaments', 'list'] }); navigate('/tournaments/admin'); })
+                          .catch((e) => toast.error(errorMessage(e)))
+                          .finally(() => setBusy(false));
+                      }}
+                      className="border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20"
+                    >
+                      <Trash2 className="h-4 w-4 mr-1" /> Delete tournament
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             </TabsContent>
 
             {/* Players */}
@@ -426,7 +457,7 @@ export default function TournamentAdmin() {
               <Card className="border-amber-500/30 bg-slate-900/70">
                 <CardHeader className="border-b border-slate-800 pb-3">
                   <CardTitle className="flex items-center gap-2 text-sm text-white">
-                    <CreditCard className="h-4 w-4 text-amber-400" /> Pending manual payments ({pendingPayments.length})
+                    <CreditCard className="h-4 w-4 text-amber-400" /> Pending payments ({pendingPayments.length})
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4">
@@ -436,11 +467,12 @@ export default function TournamentAdmin() {
                     <div className="space-y-2">
                       {pendingPayments.map((reg) => (
                         <div key={reg.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-white">{playerName(reg)}</p>
-                            <p className="text-[11px] text-slate-500">
-                              {money(reg.amount)} · {pretty(reg.paymentMethod ?? 'manual')} · Ref: {reg.paymentReference || '—'}
-                            </p>
+                          <div className="flex items-center gap-3 min-w-0">
+                            {reg.photoUrl ? <img src={String(reg.photoUrl)} alt="" className="h-9 w-9 rounded-full object-cover border border-slate-700" /> : <div className="h-9 w-9 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs text-slate-400">{playerName(reg).slice(0,1).toUpperCase()}</div>}
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-white">{playerName(reg)}</p>
+                              <p className="text-[11px] text-slate-500">{money(reg.amount)} · {pretty(reg.paymentMethod ?? 'wallet')}</p>
+                            </div>
                           </div>
                           <Button
                             size="sm"
@@ -486,7 +518,15 @@ export default function TournamentAdmin() {
                         <tbody className="divide-y divide-slate-800/70">
                           {registrations.map((reg) => (
                             <tr key={reg.id} className="bg-slate-900/40 hover:bg-slate-800/40">
-                              <td className="px-3 py-2 font-medium text-white">{playerName(reg)}</td>
+                              <td className="px-3 py-2">
+                                <div className="flex items-center gap-2">
+                                  {reg.photoUrl ? <img src={String(reg.photoUrl)} alt="" className="h-7 w-7 rounded-full object-cover border border-slate-700" /> : <div className="h-7 w-7 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-[10px] text-slate-400">{playerName(reg).slice(0,1).toUpperCase()}</div>}
+                                  <div className="min-w-0">
+                                    <p className="font-medium text-white truncate">{playerName(reg)}</p>
+                                    {reg.category && <p className="text-[10px] text-slate-500 truncate">{reg.category}</p>}
+                                  </div>
+                                </div>
+                              </td>
                               <td className="px-3 py-2 font-mono text-teal-400">{reg.participantId ?? '—'}</td>
                               <td className="px-3 py-2"><StatusBadge status={reg.status ?? 'pending'} className="px-1.5 py-0" /></td>
                               <td className="px-3 py-2 text-slate-400 capitalize">{pretty(reg.paymentMethod ?? 'wallet')}</td>

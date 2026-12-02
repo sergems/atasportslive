@@ -55,3 +55,6 @@ Thumbs.db
 
 # Production database dumps (contain PII — never commit)
 /backups/
+
+.superpowers/
+

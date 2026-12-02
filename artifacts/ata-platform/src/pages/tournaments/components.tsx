@@ -169,10 +169,14 @@ export function MatchCard({
   const nameB = matchPlayer(match, 'B', registrations);
   const aId = Number(match.playerAId ?? 0);
   const bId = Number(match.playerBId ?? 0);
+  const regA = registrations.find((r) => Number(r.id) === aId && aId > 0);
+  const regB = registrations.find((r) => Number(r.id) === bId && bId > 0);
+  const photoA = (regA as any)?.photoUrl || (match as any).playerA?.photoUrl || (match as any).playerARegistration?.photoUrl;
+  const photoB = (regB as any)?.photoUrl || (match as any).playerB?.photoUrl || (match as any).playerBRegistration?.photoUrl;
   const aWinner = isDone && match.winnerId != null && Number(match.winnerId) === aId;
   const bWinner = isDone && match.winnerId != null && Number(match.winnerId) === bId;
 
-  const row = (name: string, isWinner: boolean, highlighted: boolean, side: 'A' | 'B') => (
+  const row = (name: string, isWinner: boolean, highlighted: boolean, side: 'A' | 'B', photoUrl?: string | null) => (
     <div
       className={`flex items-center justify-between gap-3 rounded-lg px-3 py-2 border ${
         isWinner
@@ -185,6 +189,8 @@ export function MatchCard({
       <div className="flex items-center gap-2 min-w-0">
         {isWinner ? (
           <Check className="h-3.5 w-3.5 shrink-0 text-teal-400" />
+        ) : photoUrl ? (
+          <img src={String(photoUrl)} alt="" className="h-6 w-6 rounded-full object-cover border border-slate-700 shrink-0" />
         ) : (
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-slate-600" />
         )}
@@ -233,8 +239,8 @@ export function MatchCard({
         </div>
       </div>
       <CardContent className={`${compact ? 'p-2' : 'p-3'} space-y-1.5`}>
-        {row(nameA, aWinner, highlightRegistrationId != null && aId === Number(highlightRegistrationId), 'A')}
-        {row(nameB, bWinner, highlightRegistrationId != null && bId === Number(highlightRegistrationId), 'B')}
+        {row(nameA, aWinner, highlightRegistrationId != null && aId === Number(highlightRegistrationId), 'A', photoA)}
+        {row(nameB, bWinner, highlightRegistrationId != null && bId === Number(highlightRegistrationId), 'B', photoB)}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[10px] text-slate-500">
           {match.scheduledAt && (
             <span className="inline-flex items-center gap-1">
@@ -393,10 +399,13 @@ export function StandingsTable({
                   {index === 0 ? <Medal className="inline h-4 w-4" /> : index + 1}
                 </td>
                 <td className="px-3 py-2.5 font-medium text-white">
-                  {row.name ?? playerName(row)}
-                  {highlighted && (
-                    <span className="ml-2 rounded bg-amber-500/15 px-1 py-px text-[9px] font-bold uppercase text-amber-400">You</span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {(row as any).photoUrl ? <img src={String((row as any).photoUrl)} alt="" className="h-6 w-6 rounded-full object-cover border border-slate-700" /> : null}
+                    <span>{row.name ?? playerName(row)}</span>
+                    {highlighted && (
+                      <span className="rounded bg-amber-500/15 px-1 py-px text-[9px] font-bold uppercase text-amber-400">You</span>
+                    )}
+                  </div>
                 </td>
                 <td className="px-3 py-2.5 font-mono text-xs text-teal-400">{row.participantId ?? '—'}</td>
                 <td className="px-3 py-2.5 text-center font-semibold text-teal-400 tabular-nums">{row.wins ?? 0}</td>

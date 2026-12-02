@@ -5,6 +5,18 @@ import { useAuthStore } from '@/lib/auth-store';
  * Tournament API — plain fetch against the contract in docs/TOURNAMENT_CONTRACT.md
  * ──────────────────────────────────────────────────────────────────────────── */
 
+export interface PrizeBreakdownItem {
+  place: number;
+  label: string;
+  amount: number | string;
+}
+
+export interface RoundDurationItem {
+  round: number;
+  label?: string;
+  minutes: number;
+}
+
 export interface Tournament {
   id: number;
   slug: string;
@@ -20,9 +32,14 @@ export interface Tournament {
   description?: string | null;
   terms?: string | null;
   prize?: string | null;
+  prizeBreakdown?: PrizeBreakdownItem[] | null;
   raceTo?: number | null;
+  tableCount?: number | null;
+  defaultMatchMinutes?: number | null;
+  roundDurations?: RoundDurationItem[] | null;
   seedBy?: string | null;
   status?: string | null;
+  publicVisible?: boolean | null;
   createdAt?: string | null;
   updatedAt?: string | null;
   [key: string]: any;
@@ -38,12 +55,15 @@ export interface Registration {
   paymentReference?: string | null;
   amount?: number | string | null;
   acceptedTerms?: boolean | null;
+  displayName?: string | null;
+  category?: string | null;
+  photoUrl?: string | null;
   seed?: number | null;
   groupLabel?: string | null;
-  category?: string | null;
   fullName?: string | null;
   username?: string | null;
   name?: string | null;
+  accountName?: string | null;
   createdAt?: string | null;
   [key: string]: any;
 }
@@ -75,6 +95,7 @@ export interface Standing {
   registrationId: number;
   participantId?: string | null;
   name?: string | null;
+  photoUrl?: string | null;
   wins?: number | null;
   losses?: number | null;
   framesFor?: number | null;
@@ -192,9 +213,9 @@ export const tournamentApi = {
   my: () => request<MyTournamentsData>('/my', { auth: true }),
   myForTournament: (id: number | string) =>
     request<MyTournamentData>(`/${id}/my`, { auth: true }),
-  register: (id: number | string, body: { acceptTerms: boolean; category?: string }) =>
+  register: (id: number | string, body: { acceptTerms: boolean; displayName: string; category?: string; photoUrl?: string }) =>
     request(`/${id}/register`, { method: 'POST', auth: true, body }),
-  pay: (id: number | string, body: { method: string; reference?: string }) =>
+  pay: (id: number | string, body: { method: string }) =>
     request(`/${id}/pay`, { method: 'POST', auth: true, body }),
   chat: (id: number | string, chatId: number | string) =>
     request<ChatData>(`/${id}/chat/${chatId}`, { auth: true }),
@@ -227,6 +248,10 @@ export const tournamentApi = {
     request(`/${id}/players/${regId}/disqualify`, { method: 'POST', auth: true }),
   broadcast: (id: number | string, message: string) =>
     request(`/${id}/broadcast`, { method: 'POST', auth: true, body: { message } }),
+  setVisibility: (id: number | string, publicVisible: boolean) =>
+    request(`/${id}/visibility`, { method: 'POST', auth: true, body: { publicVisible } }),
+  delete: (id: number | string) =>
+    request(`/${id}`, { method: 'DELETE', auth: true }),
 };
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -322,11 +347,13 @@ export function toDateTimeInput(value?: string | null): string {
 export function playerName(registration?: any): string {
   if (!registration) return 'TBD';
   const candidate =
+    registration.displayName ??
     registration.fullName ??
     registration.userFullName ??
     registration.name ??
     registration.username ??
     registration.userName ??
+    registration.user?.displayName ??
     registration.user?.fullName ??
     registration.user?.username;
   if (candidate) return String(candidate);
@@ -384,6 +411,7 @@ export function standingsAsRegistrations(standings: Standing[] = []): Registrati
     name: s.name,
     participantId: s.participantId,
     status: s.status,
+    photoUrl: (s as any).photoUrl,
   }));
 }
 

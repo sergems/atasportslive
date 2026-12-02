@@ -71,4 +71,18 @@ router.post(
   },
 );
 
+// POST /api/uploads/photo — any authenticated user can upload an image (e.g. tournament registration)
+router.post(
+  "/photo",
+  authMiddleware,
+  upload.single("file"),
+  (req: AuthRequest, res): void => {
+    if (!req.file) {
+      res.status(400).json({ error: "No file uploaded" });
+      return;
+    }
+    res.status(201).json({ url: `/uploads/${req.file.filename}` });
+  },
+);
+
 export default router;

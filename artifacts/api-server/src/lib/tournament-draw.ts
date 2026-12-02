@@ -21,6 +21,12 @@ export interface DrawRegistration {
   groupLabel: string | null;
 }
 
+export interface DrawRoundDuration {
+  round: number;
+  label?: string;
+  minutes: number;
+}
+
 export interface DrawTournament {
   id: number;
   name: string;
@@ -28,6 +34,10 @@ export interface DrawTournament {
   seedBy: "random" | "ranking";
   raceTo: number | null;
   maxPlayers: number;
+  startDate?: Date | string | null;
+  tableCount?: number | null;
+  defaultMatchMinutes?: number | null;
+  roundDurations?: DrawRoundDuration[] | null;
 }
 
 export interface DrawMatch {
@@ -92,6 +102,7 @@ export interface Standing {
   registrationId: number;
   participantId: string | null;
   name: string;
+  photoUrl?: string | null;
   wins: number;
   losses: number;
   framesFor: number;
@@ -469,6 +480,7 @@ export function runDraw(
       // once all group matches resolve, so the KO bracket starts with TBD slots.
       const qualifiers = labels.length * 2;
       const koSize = Math.max(2, nextPowerOfTwo(qualifiers));
+      const groupMaxRound = Math.max(1, ...groupMatches.map((m) => m.round));
       // Build the KO bracket with empty slots; the route fills the first round
       // from group standings once every group match has resolved.
       const koMatches: DrawMatch[] = [];
@@ -479,7 +491,7 @@ export function runDraw(
         const current: DrawMatch[] = [];
         for (let i = 0; i < count; i++) {
           current.push(
-            makeMatch(tournament, `K-${round}-${i + 1}`, round, knockoutRoundLabel(count, round), "winners", i + 1),
+            makeMatch(tournament, `K-${round}-${i + 1}`, groupMaxRound + round, knockoutRoundLabel(count, round), "winners", i + 1),
           );
         }
         for (let i = 0; i < previous.length; i++) {
@@ -505,18 +517,73 @@ export function runDraw(
   return { matches, chats, systemMessages, seededOrder: ordered.map((r) => r.id) };
 }
 
+export interface ScheduledSlot {
+  scheduledAt: Date;
+  tableNo: string;
+}
+
+export function scheduleMatches(
+  matches: DrawMatch[],
+  opts: { startDate?: Date | string | null; tableCount?: number | null; defaultMatchMinutes?: number | null; roundDurations?: DrawRoundDuration[] | null },
+): Map<string, ScheduledSlot> {
+  const result = new Map<string, ScheduledSlot>();
+  const start = opts.startDate ? new Date(opts.startDate) : null;
+  if (!start || Number.isNaN(start.getTime()) || matches.length === 0) return result;
+
+  const tableCount = Math.max(1, Math.floor(opts.tableCount ?? 1));
+  const defaultMinutes = Math.max(5, Math.floor(opts.defaultMatchMinutes ?? 30));
+  const durations = Array.isArray(opts.roundDurations) ? opts.roundDurations : [];
+  const durationForRound = (round: number) => {
+    const found = durations.find((d) => Number(d.round) === Number(round));
+    const mins = found ? Number(found.minutes) : defaultMinutes;
+    return Math.max(5, Math.floor(Number.isFinite(mins) ? mins : defaultMinutes));
+  };
+
+  const byRound = new Map<number, DrawMatch[]>();
+  for (const m of matches) {
+    const list = byRound.get(m.round) ?? [];
+    list.push(m);
+    byRound.set(m.round, list);
+  }
+  const rounds = [...byRound.keys()].sort((a, b) => a - b);
+  const tableNextFree = Array.from({ length: tableCount }, () => new Date(start.getTime()));
+  let roundCursor = new Date(start.getTime());
+
+  for (const round of rounds) {
+    const roundMatches = (byRound.get(round) ?? []).slice().sort((a, b) => (a.matchNumber ?? 0) - (b.matchNumber ?? 0));
+    const minutes = durationForRound(round);
+    let roundEnd = new Date(roundCursor.getTime());
+    for (const match of roundMatches) {
+      let tableIdx = 0;
+      for (let i = 1; i < tableNextFree.length; i++) {
+        if (tableNextFree[i].getTime() < tableNextFree[tableIdx].getTime()) tableIdx = i;
+      }
+      const slotStartMs = Math.max(roundCursor.getTime(), tableNextFree[tableIdx].getTime());
+      const slotStart = new Date(slotStartMs);
+      const slotEnd = new Date(slotStartMs + minutes * 60_000);
+      tableNextFree[tableIdx] = slotEnd;
+      if (slotEnd.getTime() > roundEnd.getTime()) roundEnd = slotEnd;
+      result.set(match.key, { scheduledAt: slotStart, tableNo: String(tableIdx + 1) });
+    }
+    roundCursor = roundEnd;
+  }
+
+  return result;
+}
+
 /**
  * Compute standings from matches + registrations. Points: win = 2, loss = 0.
  * Tie breaks: frame difference, then head-to-head, then a play-off flag.
  */
 export function buildStandings(
-  registrations: Array<{ id: number; participantId: string | null; name: string; status: string }>,
+  registrations: Array<{ id: number; participantId: string | null; name: string; photoUrl?: string | null; status: string }>,
   matches: StandingMatch[],
 ): Standing[] {
   const standings: Standing[] = registrations.map((r) => ({
     registrationId: r.id,
     participantId: r.participantId,
     name: r.name,
+    photoUrl: r.photoUrl ?? null,
     wins: 0,
     losses: 0,
     framesFor: 0,

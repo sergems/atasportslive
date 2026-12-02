@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { v4 as uuidv4 } from "uuid";
+import fs from "fs";
+import path from "path";
 import {
   db,
   tournamentsTable,
@@ -33,9 +35,21 @@ type NotifyType = Parameters<typeof notify>[1];
 
 const FORMATS = ["single", "double", "double_to_single", "round_robin", "group_knockout"] as const;
 const STATUSES = ["draft", "open", "closed", "in_progress", "completed"] as const;
-const PAYMENT_METHODS = ["wallet", "manual", "pawapay", "pesapal"] as const;
+const PAYMENT_METHODS = ["wallet", "pesapal"] as const;
+const ALL_PAYMENT_METHODS = ["wallet", "manual", "pawapay", "pesapal"] as const;
 
 // ── Serializers ───────────────────────────────────────────────────────────────
+
+function parseJsonArray<T>(value: unknown): T[] {
+  if (Array.isArray(value)) return value as T[];
+  if (typeof value !== "string" || !value.trim()) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 const toTournament = (t: Tournament) => ({
   id: t.id,
@@ -52,9 +66,14 @@ const toTournament = (t: Tournament) => ({
   description: t.description,
   terms: t.terms,
   prize: parseFloat(t.prize as string),
+  prizeBreakdown: parseJsonArray<{ place: number; label: string; amount: number | string }>((t as any).prizeBreakdown),
   raceTo: t.raceTo,
+  tableCount: (t as any).tableCount ?? 1,
+  defaultMatchMinutes: (t as any).defaultMatchMinutes ?? 30,
+  roundDurations: parseJsonArray<{ round: number; label?: string; minutes: number }>((t as any).roundDurations),
   seedBy: t.seedBy,
   status: t.status,
+  publicVisible: (t as any).publicVisible ?? true,
   createdAt: t.createdAt,
   updatedAt: t.updatedAt,
 });
@@ -72,9 +91,13 @@ const toRegistration = (
   paymentReference: r.paymentReference,
   amount: parseFloat(r.amount as string),
   acceptedTerms: r.acceptedTerms,
+  displayName: (r as any).displayName ?? null,
+  category: (r as any).category ?? null,
+  photoUrl: (r as any).photoUrl ?? null,
   seed: r.seed,
   groupLabel: r.groupLabel,
-  name: user?.fullName || user?.username || user?.email || `Player ${r.id}`,
+  name: (r as any).displayName || user?.fullName || user?.username || user?.email || `Player ${r.id}`,
+  accountName: user?.fullName || user?.username || user?.email || `Player ${r.id}`,
   email: user?.email ?? null,
   createdAt: r.createdAt,
   updatedAt: r.updatedAt,
@@ -183,7 +206,7 @@ async function paidDrawRegistrations(tournament: Tournament): Promise<DrawRegist
   return rows.map(({ reg, user }) => ({
     id: reg.id,
     userId: reg.userId,
-    name: user?.fullName || user?.username || user?.email || `Player ${reg.id}`,
+    name: (reg as any).displayName || user?.fullName || user?.username || user?.email || `Player ${reg.id}`,
     participantId: reg.participantId,
     seed: reg.seed,
     groupLabel: reg.groupLabel,
@@ -198,7 +221,11 @@ function toDrawTournament(t: Tournament): DrawTournament {
     seedBy: t.seedBy,
     raceTo: t.raceTo,
     maxPlayers: t.maxPlayers,
-  };
+    startDate: t.startDate,
+    tableCount: (t as any).tableCount ?? 1,
+    defaultMatchMinutes: (t as any).defaultMatchMinutes ?? 30,
+    roundDurations: parseJsonArray<{ round: number; label?: string; minutes: number }>((t as any).roundDurations),
+  } as any;
 }
 
 async function systemMessage(chatId: number, message: string): Promise<void> {
@@ -237,8 +264,8 @@ async function userById(id: number) {
   return user ?? null;
 }
 
-function displayName(user: { fullName: string | null; username: string | null; email: string } | null, fallbackId: number): string {
-  return user?.fullName || user?.username || user?.email || `Player ${fallbackId}`;
+function displayName(user: { fullName: string | null; username: string | null; email: string } | null, fallbackId: number, regDisplayName?: string | null): string {
+  return regDisplayName || user?.fullName || user?.username || user?.email || `Player ${fallbackId}`;
 }
 
 /** Admin may manage every match; managers only matches umpired by them. */
@@ -359,7 +386,7 @@ async function maybeSeedGroupKnockout(tournament: Tournament): Promise<void> {
   const standingsInput = regs.map(({ reg, user }) => ({
     id: reg.id,
     participantId: reg.participantId,
-    name: displayName(user, reg.userId),
+    name: displayName(user, reg.userId, (reg as any).displayName),
     status: reg.status,
   }));
   const standings = buildStandings(standingsInput, groupMatches);
@@ -418,7 +445,7 @@ async function maybeCompleteTournament(tournament: Tournament): Promise<void> {
   const standingsInput = regs.map(({ reg, user }) => ({
     id: reg.id,
     participantId: reg.participantId,
-    name: displayName(user, reg.userId),
+    name: displayName(user, reg.userId, (reg as any).displayName),
     status: reg.status,
   }));
   const standings = buildStandings(standingsInput, matches);
@@ -441,14 +468,16 @@ async function maybeCompleteTournament(tournament: Tournament): Promise<void> {
   }
 }
 
-const canSeeDrafts = (req: AuthRequest) => req.userRole === "admin" || req.userRole === "manager";
+const canManageTournaments = (req: AuthRequest) => req.userRole === "admin" || req.userRole === "manager";
+
+const isPubliclyVisible = (tournament: Tournament) => tournament.status !== "draft" && (tournament as any).publicVisible !== false;
 
 const assertTournamentVisible = (req: AuthRequest, res: any, tournament: Tournament | null): tournament is Tournament => {
   if (!tournament) {
     res.status(404).json({ error: "Tournament not found" });
     return false;
   }
-  if (tournament.status === "draft" && !canSeeDrafts(req)) {
+  if (!isPubliclyVisible(tournament) && !canManageTournaments(req)) {
     res.status(404).json({ error: "Tournament not found" });
     return false;
   }
@@ -459,14 +488,22 @@ const assertTournamentVisible = (req: AuthRequest, res: any, tournament: Tournam
 
 router.get("/", optionalAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const rows = await db.select().from(tournamentsTable).orderBy(desc(tournamentsTable.createdAt));
-  const visible = canSeeDrafts(req) ? rows : rows.filter((t) => t.status !== "draft");
+  const visible = canManageTournaments(req) ? rows : rows.filter((t) => isPubliclyVisible(t));
   const tournaments = await Promise.all(
     visible.map(async (t) => {
       const [{ players }] = await db
         .select({ players: sql<number>`count(*)` })
         .from(tournamentRegistrationsTable)
         .where(eq(tournamentRegistrationsTable.tournamentId, t.id));
-      return { ...toTournament(t), players: Number(players) };
+      const [{ paidPlayers }] = await db
+        .select({ paidPlayers: sql<number>`count(*)` })
+        .from(tournamentRegistrationsTable)
+        .where(and(eq(tournamentRegistrationsTable.tournamentId, t.id), inArray(tournamentRegistrationsTable.status, ["paid", "checked_in", "winner"])));
+      const [{ matches }] = await db
+        .select({ matches: sql<number>`count(*)` })
+        .from(tournamentMatchesTable)
+        .where(eq(tournamentMatchesTable.tournamentId, t.id));
+      return { ...toTournament(t), players: Number(players), paidPlayers: Number(paidPlayers), matches: Number(matches) };
     }),
   );
   res.json({ tournaments });
@@ -534,7 +571,8 @@ router.get("/:id/leaderboard", optionalAuthMiddleware, async (req: AuthRequest, 
     regs.map(({ reg, user }) => ({
       id: reg.id,
       participantId: reg.participantId,
-      name: displayName(user, reg.userId),
+      name: displayName(user, reg.userId, (reg as any).displayName),
+      photoUrl: (reg as any).photoUrl ?? null,
       status: reg.status,
     })),
     matches,
@@ -652,6 +690,25 @@ router.post("/:id/register", authMiddleware, async (req: AuthRequest, res): Prom
     res.status(400).json({ error: "You must accept the terms and conditions" });
     return;
   }
+  const displayNameRaw = typeof req.body?.displayName === "string" ? req.body.displayName.trim() : "";
+  if (displayNameRaw.length < 2 || displayNameRaw.length > 60) {
+    res.status(400).json({ error: "Tournament nickname must be 2-60 characters" });
+    return;
+  }
+  const allowedCategories = String(tournament.categories ?? "")
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const categoryRaw = typeof req.body?.category === "string" ? req.body.category.trim() : "";
+  if (allowedCategories.length > 0 && !allowedCategories.includes(categoryRaw)) {
+    res.status(400).json({ error: "Please select a valid tournament category" });
+    return;
+  }
+  const photoUrl = typeof req.body?.photoUrl === "string" && req.body.photoUrl.trim() ? req.body.photoUrl.trim() : null;
+  if (photoUrl && !/^\/uploads\/[A-Za-z0-9._-]+$/.test(photoUrl) && !/^https?:\/\//.test(photoUrl)) {
+    res.status(400).json({ error: "Invalid photo URL" });
+    return;
+  }
 
   const [existing] = await db
     .select()
@@ -685,7 +742,10 @@ router.post("/:id/register", authMiddleware, async (req: AuthRequest, res): Prom
       status: "pending",
       amount: tournament.entryFee,
       acceptedTerms: true,
-    })
+      displayName: displayNameRaw,
+      category: categoryRaw || null,
+      photoUrl,
+    } as any)
     .returning();
 
   await notify(
@@ -708,9 +768,9 @@ router.post("/:id/pay", authMiddleware, async (req: AuthRequest, res): Promise<v
     res.status(404).json({ error: "Tournament not found" });
     return;
   }
-  const { method, reference } = req.body ?? {};
+  const { method } = req.body ?? {};
   if (!PAYMENT_METHODS.includes(method)) {
-    res.status(400).json({ error: "Invalid payment method" });
+    res.status(400).json({ error: "Invalid payment method. Use wallet or pesapal." });
     return;
   }
   const [reg] = await db
@@ -727,6 +787,10 @@ router.post("/:id/pay", authMiddleware, async (req: AuthRequest, res): Promise<v
     res.status(404).json({ error: "Registration not found" });
     return;
   }
+  if (["paid", "checked_in", "winner"].includes(reg.status as string)) {
+    res.status(400).json({ error: "Registration is already paid" });
+    return;
+  }
   if (reg.status !== "pending") {
     res.status(400).json({ error: "Registration is not awaiting payment" });
     return;
@@ -741,7 +805,7 @@ router.post("/:id/pay", authMiddleware, async (req: AuthRequest, res): Promise<v
       return;
     }
 
-    const participantId = await nextParticipantId();
+    const participantId = reg.participantId || await nextParticipantId();
     let txId = "";
     await db.transaction(async (dbTx) => {
       await dbTx
@@ -761,13 +825,12 @@ router.post("/:id/pay", authMiddleware, async (req: AuthRequest, res): Promise<v
         amount: amount.toFixed(2),
         status: "completed",
         paymentMethod: "internal",
-        reference: reference || null,
         description: `Tournament entry fee - ${tournament.name}`,
       });
       txId = txTransactionId;
       await dbTx
         .update(tournamentRegistrationsTable)
-        .set({ status: "paid", paymentMethod: "wallet", paymentReference: txTransactionId, participantId })
+        .set({ status: "paid", paymentMethod: "wallet", paymentReference: txTransactionId, participantId } as any)
         .where(eq(tournamentRegistrationsTable.id, reg.id));
     });
 
@@ -777,16 +840,16 @@ router.post("/:id/pay", authMiddleware, async (req: AuthRequest, res): Promise<v
     return;
   }
 
-  // Manual and gateway payments stay pending until an admin approves them.
+  // Pesapal payments stay pending until an admin confirms/approves them.
   await db
     .update(tournamentRegistrationsTable)
-    .set({ paymentMethod: method, paymentReference: reference || null })
+    .set({ paymentMethod: "pesapal", paymentReference: null } as any)
     .where(eq(tournamentRegistrationsTable.id, reg.id));
   await notify(
     req.userId!,
     "general",
     "Payment Submitted",
-    `Your ${method} payment for ${tournament.name} was submitted and is awaiting approval.`,
+    `Your Pesapal payment for ${tournament.name} was submitted and is awaiting confirmation.`,
   );
   const [updated] = await db.select().from(tournamentRegistrationsTable).where(eq(tournamentRegistrationsTable.id, reg.id)).limit(1);
   res.status(201).json({ registration: toRegistration(updated), pendingApproval: true });
@@ -862,6 +925,31 @@ router.post("/:id/chat/:chatId/message", authMiddleware, async (req: AuthRequest
 
 // ── Admin/manager endpoints ──────────────────────────────────────────────────
 
+function normalizePrizeBreakdown(value: unknown): { place: number; label: string; amount: number }[] {
+  const rows = parseJsonArray<any>(value);
+  return rows
+    .map((r, i) => {
+      const place = Math.max(1, Math.floor(finite(r?.place ?? i + 1, i + 1)));
+      const amount = Math.max(0, finite(r?.amount, 0));
+      const label = typeof r?.label === "string" && r.label.trim() ? r.label.trim() : `#${place}`;
+      return { place, label, amount };
+    })
+    .filter((r) => r.place >= 1 && r.place <= 16)
+    .sort((a, b) => a.place - b.place);
+}
+
+function normalizeRoundDurations(value: unknown): { round: number; label?: string; minutes: number }[] {
+  const rows = parseJsonArray<any>(value);
+  return rows
+    .map((r, i) => ({
+      round: Math.max(1, Math.floor(finite(r?.round ?? i + 1, i + 1))),
+      label: typeof r?.label === "string" && r.label.trim() ? r.label.trim() : undefined,
+      minutes: Math.max(1, Math.floor(finite(r?.minutes, 30))),
+    }))
+    .filter((r) => Number.isFinite(r.round) && Number.isFinite(r.minutes))
+    .sort((a, b) => a.round - b.round);
+}
+
 router.post("/", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
   const body = req.body ?? {};
   if (!body.name || typeof body.name !== "string" || !body.name.trim()) {
@@ -869,9 +957,9 @@ router.post("/", authMiddleware, requireRole("admin"), async (req: AuthRequest, 
     return;
   }
   const format = FORMATS.includes(body.format) ? body.format : "single";
-  const startDate = new Date(body.startDate);
-  const endDate = new Date(body.endDate);
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+  const startDate = validDate(body.startDate);
+  const endDate = validDate(body.endDate);
+  if (!startDate || !endDate) {
     res.status(400).json({ error: "Valid startDate and endDate are required" });
     return;
   }
@@ -883,6 +971,9 @@ router.post("/", authMiddleware, requireRole("admin"), async (req: AuthRequest, 
     .replace(/^-|-$/g, "")
     .slice(0, 80) || "tournament";
   const slug = `${slugBase}-${Date.now().toString(36)}`;
+  const prizeBreakdown = normalizePrizeBreakdown(body.prizeBreakdown);
+  const roundDurations = normalizeRoundDurations(body.roundDurations);
+  const totalPrize = prizeBreakdown.length > 0 ? prizeBreakdown.reduce((s, r) => s + r.amount, 0) : finite(body.prize, 0);
 
   const [tournament] = await db
     .insert(tournamentsTable)
@@ -899,11 +990,16 @@ router.post("/", authMiddleware, requireRole("admin"), async (req: AuthRequest, 
       categories: Array.isArray(body.categories) ? body.categories.join(",") : body.categories ?? null,
       description: body.description ?? null,
       terms: body.terms ?? null,
-      prize: finite(body.prize, 0).toFixed(2),
+      prize: totalPrize.toFixed(2),
+      prizeBreakdown: prizeBreakdown.length > 0 ? JSON.stringify(prizeBreakdown) : null,
       raceTo: body.raceTo != null ? Math.max(1, Math.floor(finite(body.raceTo, 1))) : null,
+      tableCount: Math.max(1, Math.floor(finite(body.tableCount, 1))),
+      defaultMatchMinutes: Math.max(5, Math.floor(finite(body.defaultMatchMinutes, 30))),
+      roundDurations: roundDurations.length > 0 ? JSON.stringify(roundDurations) : null,
       seedBy: body.seedBy === "ranking" ? "ranking" : "random",
       status: STATUSES.includes(body.status) ? body.status : "draft",
-    })
+      publicVisible: body.publicVisible !== false,
+    } as any)
     .returning();
   res.status(201).json({ tournament: toTournament(tournament) });
 });
@@ -938,10 +1034,23 @@ router.patch("/:id", authMiddleware, requireRole("admin"), async (req: AuthReque
   if ("categories" in body) patch.categories = Array.isArray(body.categories) ? body.categories.join(",") : body.categories ?? null;
   if ("description" in body) patch.description = body.description ?? null;
   if ("terms" in body) patch.terms = body.terms ?? null;
-  if (body.prize != null) patch.prize = finite(body.prize, 0).toFixed(2);
+  if ("prizeBreakdown" in body) {
+    const prizeBreakdown = normalizePrizeBreakdown(body.prizeBreakdown);
+    (patch as any).prizeBreakdown = prizeBreakdown.length > 0 ? JSON.stringify(prizeBreakdown) : null;
+    patch.prize = (prizeBreakdown.length > 0 ? prizeBreakdown.reduce((s, r) => s + r.amount, 0) : finite(body.prize, 0)).toFixed(2);
+  } else if (body.prize != null) {
+    patch.prize = finite(body.prize, 0).toFixed(2);
+  }
   if ("raceTo" in body) patch.raceTo = body.raceTo == null ? null : Math.max(1, Math.floor(finite(body.raceTo, 1)));
+  if (body.tableCount != null) (patch as any).tableCount = Math.max(1, Math.floor(finite(body.tableCount, 1)));
+  if (body.defaultMatchMinutes != null) (patch as any).defaultMatchMinutes = Math.max(5, Math.floor(finite(body.defaultMatchMinutes, 30)));
+  if ("roundDurations" in body) {
+    const roundDurations = normalizeRoundDurations(body.roundDurations);
+    (patch as any).roundDurations = roundDurations.length > 0 ? JSON.stringify(roundDurations) : null;
+  }
   if (body.seedBy === "ranking" || body.seedBy === "random") patch.seedBy = body.seedBy;
   if (STATUSES.includes(body.status)) patch.status = body.status;
+  if ("publicVisible" in body) (patch as any).publicVisible = body.publicVisible !== false;
 
   if (Object.keys(patch).length === 0) {
     res.json({ tournament: toTournament(tournament) });
@@ -1040,6 +1149,14 @@ router.post("/:id/draw", authMiddleware, requireRole("admin"), async (req: AuthR
     return;
   }
 
+  const { scheduleMatches } = await import("../lib/tournament-draw");
+  const schedule = scheduleMatches(result.matches, {
+    startDate: tournament.startDate,
+    tableCount: (tournament as any).tableCount ?? 1,
+    defaultMatchMinutes: (tournament as any).defaultMatchMinutes ?? 30,
+    roundDurations: parseJsonArray<any>((tournament as any).roundDurations),
+  });
+
   // Persist the exact order the engine used so the bracket is reproducible in the UI.
   for (let i = 0; i < result.seededOrder.length; i++) {
     await db
@@ -1051,6 +1168,7 @@ router.post("/:id/draw", authMiddleware, requireRole("admin"), async (req: AuthR
   const keyToId = new Map<string, number>();
   let insertedMatches: TournamentMatch[] = [];
   for (const descriptor of result.matches) {
+    const slot = schedule.get(descriptor.key);
     const [row] = await db
       .insert(tournamentMatchesTable)
       .values({
@@ -1063,7 +1181,9 @@ router.post("/:id/draw", authMiddleware, requireRole("admin"), async (req: AuthR
         playerBId: descriptor.playerBId,
         raceTo: descriptor.raceTo,
         groupLabel: descriptor.groupLabel,
-      })
+        tableNo: slot?.tableNo ?? null,
+        scheduledAt: slot?.scheduledAt ?? null,
+      } as any)
       .returning();
     keyToId.set(descriptor.key, row.id);
     insertedMatches.push(row);
@@ -1105,9 +1225,21 @@ router.post("/:id/draw", authMiddleware, requireRole("admin"), async (req: AuthR
     insertedChats.push(row);
   }
   if (result.systemMessages.length > 0) {
+    const chatKeyByMatchKey = new Map(result.chats.filter((c) => c.matchKey).map((c) => [c.matchKey as string, c.key]));
     await db.insert(tournamentChatMessagesTable).values(
       result.systemMessages
-        .map((msg) => ({ chatId: chatKeyToId.get(msg.chatKey), message: msg.message }))
+        .map((msg) => {
+          let message = msg.message;
+          for (const [matchKey, chatKey] of chatKeyByMatchKey.entries()) {
+            if (chatKey !== msg.chatKey) continue;
+            const slot = schedule.get(matchKey);
+            if (slot) {
+              const when = slot.scheduledAt.toLocaleString("en-UG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+              message = message.replace("Table: TBD • Time: TBD", `Table: ${slot.tableNo} • Time: ${when}`);
+            }
+          }
+          return { chatId: chatKeyToId.get(msg.chatKey), message };
+        })
         .filter((msg): msg is { chatId: number; message: string } => msg.chatId != null),
     );
   }
@@ -1468,6 +1600,42 @@ router.post("/:id/broadcast", authMiddleware, requireRole("admin"), async (req: 
 });
 
 // Registered last: `/:slug` would otherwise shadow `/my` and other single-segment routes.
+router.post("/:id/visibility", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+  const id = parseId(req.params.id);
+  if (id == null) return void res.status(400).json({ error: "Invalid tournament id" });
+  const tournament = await findTournamentById(id);
+  if (!tournament) return void res.status(404).json({ error: "Tournament not found" });
+  const publicVisible = req.body?.publicVisible !== false;
+  const [updated] = await db.update(tournamentsTable).set({ publicVisible } as any).where(eq(tournamentsTable.id, id)).returning();
+  res.json({ tournament: toTournament(updated) });
+});
+
+router.delete("/:id", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+  const id = parseId(req.params.id);
+  if (id == null) return void res.status(400).json({ error: "Invalid tournament id" });
+  const tournament = await findTournamentById(id);
+  if (!tournament) return void res.status(404).json({ error: "Tournament not found" });
+
+  const chats = await db.select({ id: tournamentChatsTable.id }).from(tournamentChatsTable).where(eq(tournamentChatsTable.tournamentId, id));
+  for (const chat of chats) {
+    await db.delete(tournamentChatMessagesTable).where(eq(tournamentChatMessagesTable.chatId, chat.id));
+  }
+  await db.delete(tournamentChatsTable).where(eq(tournamentChatsTable.tournamentId, id));
+  await db.delete(tournamentMatchesTable).where(eq(tournamentMatchesTable.tournamentId, id));
+
+  const regs = await db.select({ photoUrl: (tournamentRegistrationsTable as any).photoUrl }).from(tournamentRegistrationsTable).where(eq(tournamentRegistrationsTable.tournamentId, id));
+  for (const reg of regs) {
+    const photoUrl = (reg as any).photoUrl;
+    if (typeof photoUrl === "string" && photoUrl.startsWith("/uploads/")) {
+      const file = path.join(process.cwd(), "uploads", path.basename(photoUrl));
+      try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch {}
+    }
+  }
+  await db.delete(tournamentRegistrationsTable).where(eq(tournamentRegistrationsTable.tournamentId, id));
+  await db.delete(tournamentsTable).where(eq(tournamentsTable.id, id));
+  res.json({ ok: true });
+});
+
 router.get("/:slug", optionalAuthMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const tournament = await findTournamentBySlug(String(req.params.slug));
   if (!assertTournamentVisible(req, res, tournament)) return;

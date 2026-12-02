@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
 import { useGetWallet } from '@workspace/api-client-react';
 import {
-  ArrowRight, Check, CheckCircle2, ClipboardCheck, CreditCard, Lock, Radio,
-  ShieldCheck, Swords, Trophy, Wallet,
+  ArrowRight, Camera, Check, CheckCircle2, ClipboardCheck, CreditCard, Lock, Radio,
+  ShieldCheck, Swords, Trophy, Upload, Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -26,9 +26,7 @@ import {
 
 const PAYMENT_METHODS = [
   { value: 'wallet', label: 'Wallet', hint: 'Pay instantly from your ATA wallet', icon: Wallet },
-  { value: 'manual', label: 'Manual', hint: 'Bank transfer / Mobile Money — awaiting approval', icon: CreditCard },
-  { value: 'pawapay', label: 'PawaPay', hint: 'Mobile Money payment gateway', icon: CreditCard },
-  { value: 'pesapal', label: 'Pesapal', hint: 'Card / Mobile Money payment gateway', icon: CreditCard },
+  { value: 'pesapal', label: 'Pesapal', hint: 'Pay via Pesapal (card / mobile money)', icon: CreditCard },
 ];
 
 export default function TournamentDetail() {
@@ -70,14 +68,20 @@ export default function TournamentDetail() {
   const [tab, setTab] = useState('overview');
   const [accepted, setAccepted] = useState(false);
   const [category, setCategory] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [method, setMethod] = useState('wallet');
-  const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setAccepted(false);
     setCategory('');
-    setReference('');
+    setDisplayName('');
+    setPhotoUrl('');
+    setPhotoPreview('');
   }, [slug]);
 
   useSEO({
@@ -100,8 +104,41 @@ export default function TournamentDetail() {
     await detailQuery.refetch();
   };
 
+  const uploadPhoto = async (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    const token = localStorage.getItem('ata-auth-token') || '';
+    const res = await fetch('/api/uploads/photo', { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : undefined, body: fd });
+    if (!res.ok) throw new Error(await res.text().catch(() => 'Photo upload failed'));
+    const data = await res.json();
+    return String(data.url || '');
+  };
+
+  const handlePhotoChange = async (file?: File | null) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const url = await uploadPhoto(file);
+      setPhotoUrl(url);
+      setPhotoPreview(URL.createObjectURL(file));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const handleRegister = async () => {
     if (!id) return;
+    if (!displayName.trim() || displayName.trim().length < 2) {
+      toast.error('Please enter your tournament nickname.');
+      return;
+    }
+    const allowedCategories = String(tournament?.categories ?? '').split(',').map((c) => c.trim()).filter(Boolean);
+    if (allowedCategories.length > 0 && !category.trim()) {
+      toast.error('Please select a category.');
+      return;
+    }
     if (!accepted) {
       toast.error('Please accept the tournament terms to continue.');
       return;
@@ -110,7 +147,9 @@ export default function TournamentDetail() {
     try {
       await tournamentApi.register(id, {
         acceptTerms: true,
+        displayName: displayName.trim(),
         ...(category.trim() ? { category: category.trim() } : {}),
+        ...(photoUrl ? { photoUrl } : {}),
       });
       await reload();
       toast.success('Registration submitted — choose a payment method to confirm your place.');
@@ -123,21 +162,14 @@ export default function TournamentDetail() {
 
   const handlePay = async () => {
     if (!id) return;
-    if ((method === 'manual' || method === 'pawapay' || method === 'pesapal') && !reference.trim()) {
-      toast.error('Please enter a payment reference so we can match your payment.');
-      return;
-    }
     setBusy(true);
     try {
-      await tournamentApi.pay(id, {
-        method,
-        ...(reference.trim() ? { reference: reference.trim() } : {}),
-      });
+      await tournamentApi.pay(id, { method });
       await reload();
       toast.success(
-        method === 'manual'
-          ? 'Payment submitted. Your place will be confirmed once an admin approves it.'
-          : 'Payment successful — you are registered!'
+        method === 'wallet'
+          ? 'Payment successful — you are registered!'
+          : 'Payment submitted. Your place will be confirmed once payment is confirmed.'
       );
     } catch (e) {
       toast.error(errorMessage(e));
@@ -200,6 +232,21 @@ export default function TournamentDetail() {
 
     if (registration) {
       const regStatus = String(registration.status ?? 'pending').toLowerCase();
+      const awaitingConfirmation = regStatus === 'pending' && !!registration.paymentMethod;
+      if (awaitingConfirmation) {
+        return (
+          <Card className="border-amber-500/30 bg-slate-900/80">
+            <CardContent className="p-6 space-y-3 text-center">
+              <CreditCard className="h-10 w-10 text-amber-400 mx-auto" />
+              <div>
+                <p className="font-bold text-white">Payment awaiting confirmation</p>
+                <p className="mt-1 text-xs text-slate-400">Your {pretty(registration.paymentMethod || 'payment')} payment was submitted. Your place will be confirmed once approved.</p>
+              </div>
+              <StatusBadge status={registration.status ?? 'pending'} />
+            </CardContent>
+          </Card>
+        );
+      }
       return (
         <Card className="border-amber-500/30 bg-slate-900/80">
           <CardHeader className="pb-3">
@@ -209,17 +256,6 @@ export default function TournamentDetail() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {registration.paymentMethod && (
-              <p className="text-xs text-slate-400">
-                Previous method: <span className="font-semibold capitalize text-slate-300">{pretty(registration.paymentMethod)}</span>
-              </p>
-            )}
-            {regStatus === 'pending' && registration.paymentMethod === 'manual' && (
-              <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">
-                Your manual payment is awaiting admin approval. You may also retry with another method.
-              </div>
-            )}
-
             <div className="space-y-2">
               <Label className="text-xs text-slate-400">Payment method</Label>
               <div className="grid grid-cols-2 gap-2">
@@ -248,25 +284,10 @@ export default function TournamentDetail() {
                 </span>
                 {Number(tournament?.entryFee ?? 0) > (wallet?.availableBalance ?? 0) && (
                   <span className="mt-1 block text-amber-400">
-                    Low balance — please top up your wallet first.
+                    Low balance - please top up your wallet first.
                   </span>
                 )}
               </p>
-            )}
-
-            {method !== 'wallet' && (
-              <div className="space-y-1.5">
-                <Label htmlFor="payment-reference" className="text-xs text-slate-400">
-                  Payment reference {method === 'manual' ? '(required)' : '(optional)'}
-                </Label>
-                <Input
-                  id="payment-reference"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  placeholder="e.g. MTN123456789"
-                  className="bg-slate-950 border-slate-700 text-white placeholder:text-slate-600"
-                />
-              </div>
             )}
 
             <Button
@@ -274,7 +295,7 @@ export default function TournamentDetail() {
               disabled={busy}
               className="w-full bg-teal-500 text-slate-950 hover:bg-teal-400 font-bold"
             >
-              {busy ? 'Processing…' : `Pay ${money(tournament?.entryFee)}`}
+              {busy ? 'Processing...' : `Pay ${money(tournament?.entryFee)}`}
             </Button>
           </CardContent>
         </Card>
@@ -306,18 +327,54 @@ export default function TournamentDetail() {
             </span>
           </div>
 
-          {tournament?.categories && (
+          <div className="space-y-1.5">
+            <Label htmlFor="tournament-nickname" className="text-xs text-slate-400">Tournament nickname</Label>
+            <Input
+              id="tournament-nickname"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="Name to show in this tournament"
+              className="bg-slate-950 border-slate-700 text-white placeholder:text-slate-600"
+            />
+          </div>
+
+          {String(tournament?.categories ?? '').trim() && (
             <div className="space-y-1.5">
               <Label htmlFor="tournament-category" className="text-xs text-slate-400">Category</Label>
-              <Input
+              <select
                 id="tournament-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder={String(tournament.categories)}
-                className="bg-slate-950 border-slate-700 text-white placeholder:text-slate-600"
-              />
+                className="w-full h-10 rounded-md bg-slate-950 border border-slate-700 px-3 text-sm text-white outline-none focus:border-teal-500/60"
+              >
+                <option value="">Select category</option>
+                {String(tournament?.categories ?? '').split(',').map((c) => c.trim()).filter(Boolean).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
             </div>
           )}
+
+          <div className="space-y-2">
+            <Label className="text-xs text-slate-400">Photo (optional)</Label>
+            <div className="flex items-center gap-3">
+              {photoPreview || photoUrl ? (
+                <img src={photoPreview || photoUrl} alt="Registration photo" className="h-14 w-14 rounded-full object-cover border border-slate-700" />
+              ) : (
+                <div className="h-14 w-14 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-500"><Camera className="h-5 w-5" /></div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => void handlePhotoChange(e.target.files?.[0])} />
+                <input id="tournament-selfie" type="file" accept="image/*" capture="user" className="hidden" onChange={(e) => void handlePhotoChange(e.target.files?.[0])} />
+                <Button type="button" variant="outline" size="sm" className="border-slate-700 bg-slate-900 text-slate-200" onClick={() => photoInputRef.current?.click()} disabled={uploadingPhoto}>
+                  <Upload className="h-3.5 w-3.5 mr-1" /> {uploadingPhoto ? 'Uploading...' : 'Upload photo'}
+                </Button>
+                <label htmlFor="tournament-selfie" className={`inline-flex items-center rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 cursor-pointer ${uploadingPhoto ? 'opacity-50 pointer-events-none' : ''}`}>
+                  <Camera className="h-3.5 w-3.5 mr-1" /> Take selfie
+                </label>
+              </div>
+            </div>
+          </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -327,7 +384,7 @@ export default function TournamentDetail() {
               </Badge>
             </div>
             <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs leading-relaxed text-slate-400 whitespace-pre-wrap">
-              {tournament?.terms || 'No specific terms have been published for this tournament. By registering you agree to follow the organiser’s rules and fair-play requirements.'}
+              {tournament?.terms || 'No specific terms have been published for this tournament. By registering you agree to follow the organiser\u2019s rules and fair-play requirements.'}
             </div>
             <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2.5 select-none">
               <input
@@ -344,13 +401,13 @@ export default function TournamentDetail() {
 
           <Button
             onClick={handleRegister}
-            disabled={busy || !accepted}
+            disabled={busy || !accepted || uploadingPhoto}
             className="w-full bg-teal-500 text-slate-950 hover:bg-teal-400 font-bold disabled:opacity-40"
           >
-            {busy ? 'Submitting…' : 'Continue to payment'} <ArrowRight className="h-4 w-4" />
+            {busy ? 'Submitting...' : 'Continue to payment'} <ArrowRight className="h-4 w-4" />
           </Button>
           <p className="text-center text-[10px] text-slate-500">
-            <ShieldCheck className="mr-1 inline h-3 w-3" /> Your details are populated from your ATA account.
+            <ShieldCheck className="mr-1 inline h-3 w-3" /> Your nickname and photo are used only in this tournament.
           </p>
         </CardContent>
       </Card>
@@ -468,6 +525,19 @@ export default function TournamentDetail() {
                     <p className="text-xs">
                       <span className="font-semibold text-slate-300">Categories:</span> {String(tournament.categories)}
                     </p>
+                  )}
+                  {Array.isArray((tournament as any).prizeBreakdown) && (tournament as any).prizeBreakdown.length > 0 && (
+                    <div className="space-y-2 pt-2">
+                      <p className="text-xs font-semibold text-slate-300">Prize breakdown</p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {(tournament as any).prizeBreakdown.map((p: any) => (
+                          <div key={`${p.place}-${p.label}`} className="rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2">
+                            <p className="text-[10px] uppercase tracking-wider text-slate-500">{p.label || `#${p.place}`}</p>
+                            <p className="text-sm font-semibold text-amber-400">{money(p.amount)}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </CardContent>
               </Card>
