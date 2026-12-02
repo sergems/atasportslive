@@ -4,7 +4,7 @@
     "slug": "ata-sports-live",
     "owner": "bienfakeems-team",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "scheme": "atasportslive",
     "userInterfaceStyle": "dark",
@@ -31,6 +31,9 @@
       [
         "expo-build-properties",
         {
+          "android": {
+            "edgeToEdgeEnabled": true
+          },
           "ios": {
             "useFrameworks": "dynamic"
           }
@@ -40,7 +43,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "requireFullScreen": true,
+      "requireFullScreen": false,
       "bundleIdentifier": "com.atasportslive.app",
       "googleServicesFile": "./GoogleService-Info.plist",
       "config": {
@@ -49,6 +52,7 @@
     },
     "android": {
       "package": "com.atasportslive.app",
+      "edgeToEdgeEnabled": true,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#0B1220",

@@ -1,4 +1,4 @@
-import * as SecureStore from 'expo-secure-store';
+﻿import * as SecureStore from 'expo-secure-store';
 import * as LocalAuthentication from 'expo-local-authentication';
 
 const KEYS = {
@@ -15,7 +15,11 @@ export interface StoredTokens {
 /** True when this device can protect secrets behind biometrics + device PIN. */
 export async function canUseBiometrics(): Promise<boolean> {
   try {
-    return await SecureStore.canUseBiometricAuthentication();
+    const [hasHardware, enrolled] = await Promise.all([
+      LocalAuthentication.hasHardwareAsync(),
+      LocalAuthentication.isEnrolledAsync(),
+    ]);
+    return hasHardware && enrolled;
   } catch {
     return false;
   }
@@ -30,28 +34,44 @@ export async function isBiometricEnabled(): Promise<boolean> {
   }
 }
 
+/**
+ * Save tokens in device secure storage (Keychain/Keystore).
+ * Biometric gating is handled at the app layer via LocalAuthentication,
+ * not via SecureStore requireAuthentication, to avoid double prompts and
+ * Android requireAuthentication quirks.
+ */
 export async function saveTokens(tokens: StoredTokens, protectWithBiometrics: boolean): Promise<void> {
-  const protectedOptions = protectWithBiometrics ? { requireAuthentication: true as const } : {};
-  await SecureStore.setItemAsync(KEYS.access, tokens.accessToken, protectedOptions);
-  await SecureStore.setItemAsync(KEYS.refresh, tokens.refreshToken, protectedOptions);
+  await SecureStore.setItemAsync(KEYS.access, tokens.accessToken);
+  await SecureStore.setItemAsync(KEYS.refresh, tokens.refreshToken);
   await SecureStore.setItemAsync(KEYS.biometrics, protectWithBiometrics ? 'true' : 'false');
 }
 
 /**
- * Reads tokens. If they were saved with requireAuthentication, the OS will
- * show the Face ID / fingerprint / device PIN prompt at this point.
+ * Reads tokens. If legacy tokens were stored with requireAuthentication,
+ * attempt a legacy read and migrate them to normal secure storage.
  */
 export async function readTokens(): Promise<StoredTokens | null> {
   try {
+    const accessToken = await SecureStore.getItemAsync(KEYS.access);
+    const refreshToken = await SecureStore.getItemAsync(KEYS.refresh);
+    if (accessToken && refreshToken) return { accessToken, refreshToken };
+  } catch {
+    // fall through to legacy migration
+  }
+
+  // Legacy migration: older builds saved tokens with requireAuthentication.
+  try {
     const protect = await isBiometricEnabled();
-    const options = protect ? { requireAuthentication: true as const } : {};
-    const accessToken = await SecureStore.getItemAsync(KEYS.access, options);
-    const refreshToken = await SecureStore.getItemAsync(KEYS.refresh, options);
+    if (!protect) return null;
+    const legacyOpts = { requireAuthentication: true as const, authenticationPrompt: 'Unlock ATA Sports Live' };
+    const accessToken = await SecureStore.getItemAsync(KEYS.access, legacyOpts);
+    const refreshToken = await SecureStore.getItemAsync(KEYS.refresh, legacyOpts);
     if (!accessToken || !refreshToken) return null;
+    // Migrate to normal storage so future reads don't trigger OS auth prompt.
+    await SecureStore.setItemAsync(KEYS.access, accessToken);
+    await SecureStore.setItemAsync(KEYS.refresh, refreshToken);
     return { accessToken, refreshToken };
   } catch {
-    // A failed read can mean the user changed their biometrics (iOS key
-    // invalidation) or cancelled the prompt. Treat as "no usable session".
     return null;
   }
 }

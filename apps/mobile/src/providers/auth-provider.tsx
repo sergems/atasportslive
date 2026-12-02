@@ -79,22 +79,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setTokens(stored);
       try {
         setUser(await api.me(stored.accessToken));
+        if (active) setStatus('authenticated');
       } catch {
         try {
           const refreshed = await refreshSession(stored.refreshToken);
-          await saveTokens(refreshed, false);
+          await saveTokens(refreshed, await isBiometricEnabled());
           if (!active) return;
           setTokens(refreshed);
           setUser(refreshed.user);
-        } catch {
-          await clearTokens();
+          setStatus('authenticated');
+        } catch (refreshErr) {
           if (!active) return;
-          setTokens(null);
-          setStatus('unauthenticated');
-          return;
+          const authFailure = refreshErr instanceof ApiError && (refreshErr.status === 401 || refreshErr.status === 403);
+          if (authFailure) {
+            await clearTokens();
+            setTokens(null);
+            setUser(null);
+            setStatus('unauthenticated');
+          } else {
+            // Network or transient error — keep local session, let authedFetch recover later.
+            setStatus('authenticated');
+          }
         }
       }
-      setStatus('authenticated');
     })();
     return () => { active = false; };
   }, [setTokens]);
@@ -170,12 +177,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(refreshed.user);
         return await fn(refreshed.accessToken);
       } catch (refreshError) {
-        // A rejected refresh means the session is gone — don't leave the app
-        // stuck in "authenticated" with a token that can never work again.
-        await clearTokens().catch(() => {});
-        setTokens(null);
-        setUser(null);
-        setStatus('unauthenticated');
+        const authFailure = refreshError instanceof ApiError && (refreshError.status === 401 || refreshError.status === 403);
+        if (authFailure) {
+          await clearTokens().catch(() => {});
+          setTokens(null);
+          setUser(null);
+          setStatus('unauthenticated');
+        }
         throw refreshError;
       }
     }
