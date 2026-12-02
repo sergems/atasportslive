@@ -331,8 +331,7 @@ router.get("/:id/bets", authMiddleware, async (req: AuthRequest, res): Promise<v
     gameId: b.gameId,
     game: game ? toGame(game) : null,
     outcome: b.outcome,
-    // Only expose stake to the owner; others see null
-    stake: b.userId === requesterId ? parseFloat(b.stake as string) : null,
+    stake: parseFloat(b.stake as string),
     potentialReturn: b.userId === requesterId ? parseFloat(b.potentialReturn as string) : null,
     status: b.status,
     matchedBetId: b.matchedBetId,

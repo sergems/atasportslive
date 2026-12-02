@@ -6,6 +6,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { MapPin, Trophy, TrendingUp, CheckCircle2, Lock, Hourglass } from 'lucide-react';
 
+function displayPlayerName(name?: string | null): string {
+  if (!name) return '';
+  return name.toLowerCase().replace(/(^|[\s\-''’])\S/g, (c) => c.toUpperCase());
+}
+
 function FlagImg({ code, className = '' }: { code?: string | null; className?: string }) {
   if (!code || code.trim().length < 2) return null;
   const cc = code.trim().toLowerCase().slice(0, 2);
@@ -113,13 +118,13 @@ function GameCard({ game, competitionName, showResult, locked }: { game: Game; c
           {/* Players row */}
           <div className="flex items-center gap-2">
             <div className="flex-1 flex items-center justify-end gap-1.5 min-w-0">
-              <div className="text-sm font-bold text-white leading-tight truncate text-right">{game.playerA}</div>
+              <div className="text-sm font-bold text-white leading-tight truncate text-right">{displayPlayerName(game.playerA)}</div>
               <FlagImg code={game.playerACountry} />
             </div>
             <span className="text-[10px] font-black text-slate-600 flex-shrink-0">VS</span>
             <div className="flex-1 flex items-center justify-start gap-1.5 min-w-0">
               <FlagImg code={game.playerBCountry} />
-              <div className="text-sm font-bold text-white leading-tight truncate text-left">{game.playerB}</div>
+              <div className="text-sm font-bold text-white leading-tight truncate text-left">{displayPlayerName(game.playerB)}</div>
             </div>
           </div>
 
@@ -128,7 +133,7 @@ function GameCard({ game, competitionName, showResult, locked }: { game: Game; c
             {showResult && game.result ? (
               <div className="flex items-center gap-1 text-[10px] font-bold text-teal-400">
                 <CheckCircle2 className="h-3 w-3" />
-                {game.result.replace(/_/g, ' ').replace('player a', game.playerA).replace('player b', game.playerB).toUpperCase()}
+                {game.result.replace(/_/g, ' ').replace('player a', displayPlayerName(game.playerA)).replace('player b', displayPlayerName(game.playerB)).toUpperCase()}
               </div>
             ) : (
               <div className="flex items-center gap-3">

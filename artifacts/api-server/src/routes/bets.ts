@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import { db, betsTable, gamesTable, walletsTable, transactionsTable, usersTable } from "@workspace/db";
 import { eq, desc, sql, and, ne } from "drizzle-orm";
 import { authMiddleware, requireRole, type AuthRequest } from "../middlewares/auth";
-import { notify } from "../lib/notify";
+import { notify, broadcastToAll, wsClients } from "../lib/notify";
 import { sendMail, templates } from "../lib/mailer";
 import { logger } from "../lib/logger";
 
@@ -29,6 +29,43 @@ const toBet = (b: typeof betsTable.$inferSelect, game?: any) => ({
 
 const BROKERAGE_FEE = 0.10;
 const MIN_STAKE = 1;
+
+function displayPlayerName(name?: string | null): string {
+  if (!name) return "Player";
+  return name.toLowerCase().replace(/(^|[\s\-''’])\S/g, (c) => c.toUpperCase());
+}
+
+function broadcastBetActivity(params: { bettorUserId: number; gameId: number; game: any; outcome: string; stake: number }) {
+  const { bettorUserId, gameId, game, outcome, stake } = params;
+  const picked = outcome === "player_a_wins" ? displayPlayerName(game.playerA) : displayPlayerName(game.playerB);
+  const other = outcome === "player_a_wins" ? displayPlayerName(game.playerB) : displayPlayerName(game.playerA);
+  broadcastToAll({
+    type: "bet_activity",
+    title: "Prediction Alert",
+    message: `Someone just placed $${stake.toFixed(2)} on ${picked} in ${displayPlayerName(game.playerA)} vs ${displayPlayerName(game.playerB)}. Back ${other} and take the other side!`,
+    gameId,
+    stake,
+    href: `/games/${gameId}`,
+    duration: 30000,
+  }, bettorUserId);
+}
+
+function broadcastMatchActivity(params: { excludeUserIds: number[]; gameId: number; game: any; stake: number }) {
+  const { excludeUserIds, gameId, game, stake } = params;
+  const payload = JSON.stringify({
+    type: "bet_matched_activity",
+    title: "Match Found",
+    message: `A $${stake.toFixed(2)} prediction has been matched on ${displayPlayerName(game.playerA)} vs ${displayPlayerName(game.playerB)}. Jump in and place your prediction!`,
+    gameId,
+    stake,
+    href: `/games/${gameId}`,
+    duration: 30000,
+  });
+  for (const [uid, ws] of wsClients.entries()) {
+    if (excludeUserIds.includes(uid)) continue;
+    if (ws.readyState === 1) ws.send(payload);
+  }
+}
 
 router.post("/", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const { gameId, outcome, stake } = req.body;
@@ -184,6 +221,7 @@ router.post("/", authMiddleware, async (req: AuthRequest, res): Promise<void> =>
       }
     }
 
+    broadcastMatchActivity({ excludeUserIds: [userId, opponentId!], gameId, game, stake });
     res.status(201).json({ bet: toBet(newBet), matchStatus: "exact_match", nearMatches: [] });
     return;
   }
@@ -228,6 +266,7 @@ router.post("/", authMiddleware, async (req: AuthRequest, res): Promise<void> =>
     await notify(userId, "near_match", "Near Match Found", `A near match was found for your ${stake} bet!`);
   }
 
+  broadcastBetActivity({ bettorUserId: userId, gameId, game, outcome, stake: Number(stake) });
   res.status(201).json({ bet: toBet(newBet), matchStatus, nearMatches });
 });
 
@@ -435,6 +474,7 @@ router.post("/:id/accept-near-match", authMiddleware, async (req: AuthRequest, r
 
   const [updated] = await db.select().from(betsTable).where(eq(betsTable.id, id)).limit(1);
   const [game] = await db.select().from(gamesTable).where(eq(gamesTable.id, myBet.gameId)).limit(1);
+  if (game) broadcastMatchActivity({ excludeUserIds: [userId, opponentBet.userId], gameId: myBet.gameId, game, stake: matchStake });
   res.json({ bet: toBet(updated, game ? { id: game.id, sport: game.sport, playerA: game.playerA, playerB: game.playerB, status: game.status } : null), matchStatus: "exact_match", nearMatches: [] });
 });
 

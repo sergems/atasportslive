@@ -16,6 +16,11 @@ import { useQueryClient } from '@tanstack/react-query';
 const CONTAINER_TYPES = new Set(['competition', 'tour']);
 const MIN_STAKE = 1;
 
+function displayPlayerName(name?: string | null): string {
+  if (!name) return '';
+  return name.toLowerCase().replace(/(^|[\s\-''’])\S/g, (c) => c.toUpperCase());
+}
+
 function FlagImg({ code, className = '' }: { code?: string | null; className?: string }) {
   if (!code || code.trim().length < 2) return null;
   const cc = code.trim().toLowerCase().slice(0, 2);
@@ -186,7 +191,7 @@ export default function GameDetail() {
               <div className="inline-flex items-center gap-2 text-purple-400 text-xs font-bold uppercase tracking-widest mb-3">
                 <Trophy className="h-4 w-4" /> {containerLabel}
               </div>
-              <div className="text-2xl font-extrabold text-white mb-2">{game.playerA}</div>
+              <div className="text-2xl font-extrabold text-white mb-2">{displayPlayerName(game.playerA)}</div>
               <div className="flex justify-center flex-wrap gap-4 mt-4 text-sm text-slate-400">
                 <span className="flex items-center gap-1.5"><CalendarClock className="h-4 w-4" />{game.eventDate}</span>
                 {(game as any).eventEndDate && (
@@ -205,7 +210,7 @@ export default function GameDetail() {
               <div className="flex items-center justify-center gap-8 text-center">
                 <div className="flex-1">
                   <FlagImg code={(game as any).playerACountry} className="h-8 w-auto mb-2 mx-auto" />
-                  <div className="text-3xl font-extrabold text-white mb-1">{game.playerA}</div>
+                  <div className="text-3xl font-extrabold text-white mb-1">{displayPlayerName(game.playerA)}</div>
                   {(game as any).playerACountry && (
                     <div className="text-xs text-slate-500 uppercase tracking-wider">{(game as any).playerACountry}</div>
                   )}
@@ -216,7 +221,7 @@ export default function GameDetail() {
                 </div>
                 <div className="flex-1">
                   <FlagImg code={(game as any).playerBCountry} className="h-8 w-auto mb-2 mx-auto" />
-                  <div className="text-3xl font-extrabold text-white mb-1">{game.playerB}</div>
+                  <div className="text-3xl font-extrabold text-white mb-1">{displayPlayerName(game.playerB)}</div>
                   {(game as any).playerBCountry && (
                     <div className="text-xs text-slate-500 uppercase tracking-wider">{(game as any).playerBCountry}</div>
                   )}
@@ -231,9 +236,9 @@ export default function GameDetail() {
                 <div className="text-center mt-4">
                   <Badge className="bg-teal-500/20 text-teal-400 border border-teal-500/30 text-sm font-bold px-4 py-1">
                     {game.result === 'player_a_wins'
-                      ? `${game.playerA} Won`
+                      ? `${displayPlayerName(game.playerA)} Won`
                       : game.result === 'player_b_wins'
-                      ? `${game.playerB} Won`
+                      ? `${displayPlayerName(game.playerB)} Won`
                       : game.result.replace(/_/g, ' ').toUpperCase()}
                   </Badge>
                 </div>
@@ -289,9 +294,9 @@ export default function GameDetail() {
                     {/* VS */}
                     <div className="flex-1 px-4 py-3 flex flex-col justify-center gap-1">
                       <div className="flex items-center gap-2 text-sm font-bold text-white">
-                        <span className="truncate">{m.playerA}</span>
+                        <span className="truncate">{displayPlayerName(m.playerA)}</span>
                         <span className="text-[10px] font-black text-slate-600 shrink-0">VS</span>
-                        <span className="truncate">{m.playerB}</span>
+                        <span className="truncate">{displayPlayerName(m.playerB)}</span>
                       </div>
                       <div className="flex items-center gap-3 text-[10px] text-slate-500">
                         <span className="text-amber-400 font-mono font-semibold">Pool ${(m.totalBetPool || 0).toFixed(2)}</span>
@@ -319,8 +324,8 @@ export default function GameDetail() {
               <CardContent className="space-y-6">
                 <div className="grid grid-cols-2 gap-4">
                   {[
-                    { label: game.playerA, value: 'player_a_wins', color: 'teal' },
-                    { label: game.playerB, value: 'player_b_wins', color: 'amber' },
+                    { label: displayPlayerName(game.playerA), value: 'player_a_wins', color: 'teal' },
+                    { label: displayPlayerName(game.playerB), value: 'player_b_wins', color: 'amber' },
                   ].map(({ label, value, color }) => (
                     <button
                       key={value}
@@ -495,7 +500,7 @@ export default function GameDetail() {
                 ) : (
                   [...pendingBets.slice(0, 3), ...matchedBets.slice(0, 3)].map((bet: any) => (
                     <div key={bet.id} className="flex justify-between text-xs">
-                      <span className="text-slate-400">${Number(bet.stake ?? 0).toFixed(2)} on {bet.outcome?.includes('player_a') ? game.playerA : game.playerB}</span>
+                      <span className="text-slate-400">${Number(bet.stake ?? 0).toFixed(2)} on {bet.outcome?.includes('player_a') ? displayPlayerName(game.playerA) : displayPlayerName(game.playerB)}</span>
                       <Badge variant="outline" className="text-[10px] border-slate-700 text-slate-400">{bet.status}</Badge>
                     </div>
                   ))

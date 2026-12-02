@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useAuthStore } from '@/lib/auth-store';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -97,6 +97,52 @@ export function useWebSocket() {
               queryClient.invalidateQueries({ queryKey: getListMyBetsQueryKey() });
               queryClient.invalidateQueries({ queryKey: getListNotificationsQueryKey() });
               queryClient.invalidateQueries({ queryKey: getGetAdminStatsQueryKey() });
+              break;
+            case 'bet_activity':
+              toast.custom(
+                (t) => React.createElement('button', {
+                  type: 'button',
+                  onClick: () => { toast.dismiss(t); if (data.href) window.location.href = data.href; },
+                  className: 'w-[340px] max-w-[calc(100vw-2rem)] text-left rounded-xl border border-amber-500/30 bg-slate-950/95 backdrop-blur shadow-2xl shadow-black/40 p-4 hover:border-amber-400/60 transition-colors',
+                },
+                  React.createElement('div', { className: 'flex items-start gap-3' },
+                    React.createElement('div', { className: 'mt-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 shrink-0 animate-pulse' }),
+                    React.createElement('div', { className: 'min-w-0 flex-1' },
+                      React.createElement('p', { className: 'text-[11px] font-bold uppercase tracking-wider text-amber-400' }, data.title || 'Prediction Alert'),
+                      React.createElement('p', { className: 'mt-1 text-sm text-slate-200 leading-snug' }, data.message),
+                      React.createElement('p', { className: 'mt-2 text-[11px] font-semibold text-teal-400' }, 'Tap to place your prediction →')
+                    )
+                  )
+                ),
+                { duration: Number(data.duration) || 30000, position: 'bottom-left' }
+              );
+              if (data.gameId) {
+                queryClient.invalidateQueries({ queryKey: ['games'] });
+                queryClient.invalidateQueries({ predicate: (q) => JSON.stringify(q.queryKey).includes(String(data.gameId)) });
+              }
+              break;
+            case 'bet_matched_activity':
+              toast.custom(
+                (t) => React.createElement('button', {
+                  type: 'button',
+                  onClick: () => { toast.dismiss(t); if (data.href) window.location.href = data.href; },
+                  className: 'w-[340px] max-w-[calc(100vw-2rem)] text-left rounded-xl border border-emerald-500/40 bg-slate-950/95 backdrop-blur shadow-2xl shadow-black/40 p-4 hover:border-emerald-400/70 transition-colors',
+                },
+                  React.createElement('div', { className: 'flex items-start gap-3' },
+                    React.createElement('div', { className: 'mt-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 shrink-0 animate-pulse' }),
+                    React.createElement('div', { className: 'min-w-0 flex-1' },
+                      React.createElement('p', { className: 'text-[11px] font-bold uppercase tracking-wider text-emerald-400' }, data.title || 'Match Found'),
+                      React.createElement('p', { className: 'mt-1 text-sm text-slate-200 leading-snug' }, data.message),
+                      React.createElement('p', { className: 'mt-2 text-[11px] font-semibold text-emerald-300' }, 'Tap to view game →')
+                    )
+                  )
+                ),
+                { duration: Number(data.duration) || 30000, position: 'bottom-left' }
+              );
+              if (data.gameId) {
+                queryClient.invalidateQueries({ queryKey: ['games'] });
+                queryClient.invalidateQueries({ predicate: (q) => JSON.stringify(q.queryKey).includes(String(data.gameId)) });
+              }
               break;
           }
         } catch {

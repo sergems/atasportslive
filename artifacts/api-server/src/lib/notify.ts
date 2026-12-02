@@ -15,6 +15,14 @@ export function broadcastToStream(streamId: number, message: object): void {
   }
 }
 
+export function broadcastToAll(message: object, excludeUserId?: number): void {
+  const payload = JSON.stringify(message);
+  for (const [uid, ws] of wsClients.entries()) {
+    if (excludeUserId != null && uid === excludeUserId) continue;
+    if (ws.readyState === 1) ws.send(payload);
+  }
+}
+
 type NotificationType = InferInsertModel<typeof notificationsTable>["type"];
 
 export async function notify(

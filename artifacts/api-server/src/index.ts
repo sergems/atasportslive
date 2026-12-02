@@ -8,6 +8,7 @@ import { startBonusCron } from "./lib/bonusCron";
 import { startGameCron } from "./lib/gameCron";
 import { startCommentCron } from "./lib/commentCron";
 import { startReportCron } from "./lib/reportCron";
+import { startBetReminderCron } from "./lib/betReminderCron";
 
 const JWT_SECRET = (process.env.SESSION_SECRET || process.env.JWT_SECRET) as string;
 if (!JWT_SECRET) {
@@ -91,4 +92,5 @@ httpServer.listen(port, (err?: Error) => {
   startGameCron();
   startCommentCron();
   startReportCron();
+  startBetReminderCron();
 });
