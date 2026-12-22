@@ -38,6 +38,12 @@ const STATUSES = ["draft", "open", "closed", "in_progress", "completed"] as cons
 const PAYMENT_METHODS = ["wallet", "pesapal"] as const;
 const ALL_PAYMENT_METHODS = ["wallet", "manual", "pawapay", "pesapal"] as const;
 
+// Roles allowed to fully administer tournaments (create, edit, draw, score, delete, ...).
+const TOURNAMENT_ADMIN_ROLES = ["admin", "content_editor"] as const;
+// Roles with access to the tournament control room / chats. Managers only see matches they umpire.
+const TOURNAMENT_MANAGER_ROLES: readonly string[] = [...TOURNAMENT_ADMIN_ROLES, "manager"];
+const isTournamentAdmin = (role?: string) => (TOURNAMENT_ADMIN_ROLES as readonly string[]).includes(role ?? "");
+
 // ── Serializers ───────────────────────────────────────────────────────────────
 
 function parseJsonArray<T>(value: unknown): T[] {
@@ -268,9 +274,9 @@ function displayName(user: { fullName: string | null; username: string | null; e
   return regDisplayName || user?.fullName || user?.username || user?.email || `Player ${fallbackId}`;
 }
 
-/** Admin may manage every match; managers only matches umpired by them. */
+/** Admins and content editors may manage every match; managers only matches umpired by them. */
 function canManageMatch(req: AuthRequest, match: TournamentMatch): boolean {
-  if (req.userRole === "admin") return true;
+  if (isTournamentAdmin(req.userRole)) return true;
   return req.userRole === "manager" && match.umpireId === req.userId;
 }
 
@@ -468,7 +474,7 @@ async function maybeCompleteTournament(tournament: Tournament): Promise<void> {
   }
 }
 
-const canManageTournaments = (req: AuthRequest) => req.userRole === "admin" || req.userRole === "manager";
+const canManageTournaments = (req: AuthRequest) => TOURNAMENT_MANAGER_ROLES.includes(req.userRole ?? "");
 
 const isPubliclyVisible = (tournament: Tournament) => tournament.status !== "draft" && (tournament as any).publicVisible !== false;
 
@@ -856,7 +862,7 @@ router.post("/:id/pay", authMiddleware, async (req: AuthRequest, res): Promise<v
 });
 
 async function assertChatAccess(req: AuthRequest, tournamentId: number): Promise<boolean> {
-  if (req.userRole === "admin" || req.userRole === "manager") return true;
+  if (TOURNAMENT_MANAGER_ROLES.includes(req.userRole ?? "")) return true;
   const [reg] = await db
     .select()
     .from(tournamentRegistrationsTable)
@@ -950,7 +956,7 @@ function normalizeRoundDurations(value: unknown): { round: number; label?: strin
     .sort((a, b) => a.round - b.round);
 }
 
-router.post("/", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const body = req.body ?? {};
   if (!body.name || typeof body.name !== "string" || !body.name.trim()) {
     res.status(400).json({ error: "Tournament name is required" });
@@ -1004,7 +1010,7 @@ router.post("/", authMiddleware, requireRole("admin"), async (req: AuthRequest, 
   res.status(201).json({ tournament: toTournament(tournament) });
 });
 
-router.patch("/:id", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/:id", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) {
     res.status(400).json({ error: "Invalid tournament id" });
@@ -1064,7 +1070,7 @@ router.patch("/:id", authMiddleware, requireRole("admin"), async (req: AuthReque
   res.json({ tournament: toTournament(updated) });
 });
 
-router.post("/:id/status", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/:id/status", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) {
     res.status(400).json({ error: "Invalid tournament id" });
@@ -1095,7 +1101,7 @@ router.post("/:id/status", authMiddleware, requireRole("admin"), async (req: Aut
   res.json({ tournament: toTournament(updated) });
 });
 
-router.post("/:id/draw", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/:id/draw", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) {
     res.status(400).json({ error: "Invalid tournament id" });
@@ -1297,7 +1303,7 @@ router.get("/:id/admin", authMiddleware, async (req: AuthRequest, res): Promise<
     res.status(400).json({ error: "Invalid tournament id" });
     return;
   }
-  if (req.userRole !== "admin" && req.userRole !== "manager") {
+  if (!TOURNAMENT_MANAGER_ROLES.includes(req.userRole ?? "")) {
     res.status(403).json({ error: "Insufficient permissions" });
     return;
   }
@@ -1329,7 +1335,7 @@ router.get("/:id/admin", authMiddleware, async (req: AuthRequest, res): Promise<
   });
 });
 
-router.post("/:id/approve/:regId", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/:id/approve/:regId", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   const regId = parseId(req.params.regId);
   if (id == null || regId == null) {
@@ -1365,7 +1371,7 @@ router.post("/:id/approve/:regId", authMiddleware, requireRole("admin"), async (
   res.json({ registration: toRegistration(updated) });
 });
 
-router.post("/:id/matches/:matchId/assign", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/:id/matches/:matchId/assign", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   const matchId = parseId(req.params.matchId);
   if (id == null || matchId == null) {
@@ -1528,7 +1534,7 @@ router.post("/:id/matches/:matchId/walkover", authMiddleware, async (req: AuthRe
   res.json({ match: toMatch(advanced) });
 });
 
-router.post("/:id/players/:regId/disqualify", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/:id/players/:regId/disqualify", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   const regId = parseId(req.params.regId);
   if (id == null || regId == null) {
@@ -1570,7 +1576,7 @@ router.post("/:id/players/:regId/disqualify", authMiddleware, requireRole("admin
   res.json({ registration: toRegistration((await findRegistration(regId))!) });
 });
 
-router.post("/:id/broadcast", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/:id/broadcast", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) {
     res.status(400).json({ error: "Invalid tournament id" });
@@ -1600,7 +1606,7 @@ router.post("/:id/broadcast", authMiddleware, requireRole("admin"), async (req: 
 });
 
 // Registered last: `/:slug` would otherwise shadow `/my` and other single-segment routes.
-router.post("/:id/visibility", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.post("/:id/visibility", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) return void res.status(400).json({ error: "Invalid tournament id" });
   const tournament = await findTournamentById(id);
@@ -1610,7 +1616,7 @@ router.post("/:id/visibility", authMiddleware, requireRole("admin"), async (req:
   res.json({ tournament: toTournament(updated) });
 });
 
-router.delete("/:id", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.delete("/:id", authMiddleware, requireRole(...TOURNAMENT_ADMIN_ROLES), async (req: AuthRequest, res): Promise<void> => {
   const id = parseId(req.params.id);
   if (id == null) return void res.status(400).json({ error: "Invalid tournament id" });
   const tournament = await findTournamentById(id);

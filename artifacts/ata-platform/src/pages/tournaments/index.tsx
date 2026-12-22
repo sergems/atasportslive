@@ -101,7 +101,7 @@ function TournamentCard({ tournament }: { tournament: Tournament }) {
 }
 
 export default function TournamentsIndex() {
-  const { isAuthenticated, isAdmin } = useAuth();
+  const { isAuthenticated, canManageTournaments } = useAuth();
 
   useSEO({
     title: 'Tournaments',
@@ -115,7 +115,7 @@ export default function TournamentsIndex() {
 
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
-  const visibleFilters = isAdmin ? FILTERS : FILTERS.filter((f) => f.value !== 'draft');
+  const visibleFilters = canManageTournaments ? FILTERS : FILTERS.filter((f) => f.value !== 'draft');
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['tournaments', 'list'],
@@ -150,7 +150,7 @@ export default function TournamentsIndex() {
         description="Register for upcoming competitions, follow every frame live and see who tops the table."
         actions={
           <>
-            {isAdmin && (
+            {canManageTournaments && (
               <Link href="/tournaments/admin/create">
                 <Button size="sm" className="bg-gradient-to-r from-teal-400 to-emerald-400 text-slate-950 hover:brightness-110 font-bold">
                   <Plus className="h-4 w-4 mr-1.5" /> Create Tournament

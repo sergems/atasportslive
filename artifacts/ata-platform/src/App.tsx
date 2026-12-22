@@ -71,6 +71,7 @@ import CreateTournament from "@/pages/tournaments/admin/create";
 // Role sets used by route guards
 const CE_ROLES  = ['admin', 'manager', 'content_editor']; // content editor and above
 const MGR_ROLES = ['admin', 'manager'];                   // manager and above
+const TOURN_ROLES = ['admin', 'content_editor'];          // full tournament management
 const FIN_ROLES = ['finance'];                             // finance role only (plus the named admin below)
 const ADM_ROLES = ['admin'];                              // admin only
 
@@ -277,13 +278,13 @@ function Router() {
           {() => <ProtectedRoute component={TournamentMy} />}
         </Route>
         <Route path="/tournaments/admin">
-          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={TournamentAdmin} />}
+          {() => <ProtectedRoute allowedRoles={TOURN_ROLES} component={TournamentAdmin} />}
         </Route>
         <Route path="/tournaments/admin/create">
-          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={CreateTournament} />}
+          {() => <ProtectedRoute allowedRoles={TOURN_ROLES} component={CreateTournament} />}
         </Route>
         <Route path="/tournaments/admin/:id">
-          {() => <ProtectedRoute allowedRoles={ADM_ROLES} component={TournamentAdmin} />}
+          {() => <ProtectedRoute allowedRoles={TOURN_ROLES} component={TournamentAdmin} />}
         </Route>
         <Route path="/tournaments/:slug" component={TournamentDetail} />
 

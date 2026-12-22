@@ -16,7 +16,7 @@ const EXACT_MATCH_ROUTES = new Set(['/dashboard', '/live', '/live-2', '/live-3']
 
 function MobileBottomNav() {
   const [location] = useLocation();
-  const { isAuthenticated, logout, isAdmin, canAccessFinance, user } = useAuth();
+  const { isAuthenticated, logout, canAccessAdmin, canAccessFinance, user } = useAuth();
   const { ch1Live: isLive, ch2Live, ch3Live } = useChannelStatus();
   const { data: notifData } = useListNotifications({ unreadOnly: true }, {
     query: { enabled: isAuthenticated, queryKey: ['notif-mobile'], refetchInterval: 30000 }
@@ -41,7 +41,7 @@ function MobileBottomNav() {
       { href: '/games',     label: 'Games',   icon: Swords },
       { href: '/wallet',    label: 'Wallet',  icon: Wallet },
       ...(canAccessFinance ? [{ href: '/finance/dashboard', label: 'Finance', icon: ArrowUpRight }] : []),
-      ...(isAdmin ? [{ href: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
+      ...(canAccessAdmin ? [{ href: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
     ];
 
     return (

@@ -38,6 +38,8 @@ interface AuthContextType {
   canAccessAdmin: boolean;
   /** True for admin and manager — can credit/debit/suspend other users */
   canManageUsers: boolean;
+  /** True for admin and content_editor — can fully manage tournaments */
+  canManageTournaments: boolean;
   /** True only for the finance role and the one explicitly allowed admin account */
   canAccessFinance: boolean;
   login: (token: string, user: any) => void;
@@ -94,6 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isContentEditor: role === 'admin' || role === 'manager' || role === 'content_editor',
     canAccessAdmin: ['admin', 'manager', 'content_editor'].includes(role),
     canManageUsers: role === 'admin',
+    canManageTournaments: role === 'admin' || role === 'content_editor',
     canAccessFinance: hasFinanceAccess(user),
     login,
     logout,

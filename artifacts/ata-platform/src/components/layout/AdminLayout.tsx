@@ -97,6 +97,8 @@ type NavItem = {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   minLevel: number;
+  /** Optional explicit role allow-list; when set, overrides minLevel. */
+  roles?: string[];
   href?: string;
   exact?: boolean;
   badge?: boolean;
@@ -139,10 +141,10 @@ const navItems: NavItem[] = [
     ],
   },
   {
-    label: 'Tournament', icon: Trophy, minLevel: 3,
+    label: 'Tournament', icon: Trophy, minLevel: 1, roles: ['admin', 'content_editor'],
     children: [
-      { href: '/tournaments/admin', label: 'Tournament Centre', icon: ShieldCheck, minLevel: 3 },
-      { href: '/tournaments/admin/create', label: 'Create Tournament', icon: Plus, minLevel: 3 },
+      { href: '/tournaments/admin', label: 'Tournament Centre', icon: ShieldCheck, minLevel: 1, roles: ['admin', 'content_editor'] },
+      { href: '/tournaments/admin/create', label: 'Create Tournament', icon: Plus, minLevel: 1, roles: ['admin', 'content_editor'] },
     ],
   },
   { href: '/admin/settings', label: 'Settings', icon: Settings, minLevel: 3 },
@@ -155,7 +157,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const userLevel = ROLE_LEVELS[user?.role ?? ''] ?? 0;
 
   const visible = (items: NavItem[]): NavItem[] => items
-    .filter(item => userLevel >= item.minLevel)
+    .filter(item => item.roles ? item.roles.includes(user?.role ?? '') : userLevel >= item.minLevel)
     .map(item => item.children
       ? { ...item, children: visible(item.children) }
       : item);

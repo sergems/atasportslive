@@ -91,7 +91,7 @@ function UserMenu({ onLogout, user }: { onLogout: () => void; user: any }) {
 }
 
 export function Navbar() {
-  const { isAuthenticated, logout, isAdmin, isManager, canAccessFinance, user } = useAuth();
+  const { isAuthenticated, logout, canAccessAdmin, canAccessFinance, user } = useAuth();
   const isFinanceOnly = user?.role === 'finance';
   const [location] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -199,7 +199,7 @@ export function Navbar() {
               Finance
             </Link>
           )}
-          {isManager && (
+          {canAccessAdmin && (
             <Link
               href="/admin"
               className={`transition-colors hover:text-amber-400 ${location.startsWith('/admin') ? 'text-amber-400' : 'text-slate-400'}`}
