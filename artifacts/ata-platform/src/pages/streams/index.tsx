@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'wouter';
 import { useListStreams, useCheckStreamAccess } from '@workspace/api-client-react';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import {
   Lock, LockOpen, Eye, Play, Film, Trophy, Users, TrendingUp, Flame,
   Target, Swords, Crosshair, Star, Circle, Crown,
@@ -187,8 +188,11 @@ function StreamCard({ stream, isAuthenticated, isAdmin }: { stream: Stream; isAu
                   <LockOpen className="h-2.5 w-2.5" /> Access
                 </span>
               ) : (
-                <span className="flex items-center gap-0.5 rounded bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-400">
-                  <Lock className="h-2.5 w-2.5" /> ${stream.accessPrice!.toFixed(2)}/day
+                <span className="flex flex-col items-end gap-0.5">
+                  <span className="flex items-center gap-0.5 rounded bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-400">
+                    <Lock className="h-2.5 w-2.5" /> ${stream.accessPrice!.toFixed(2)}/day
+                  </span>
+                  <UgxApprox usd={stream.accessPrice} className="text-right" />
                 </span>
               )
             ) : null}

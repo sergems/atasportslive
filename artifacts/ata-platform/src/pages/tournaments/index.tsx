@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import { useAuth } from '@/lib/auth';
 import { makeBreadcrumb, SITE_URL, useSEO } from '@/lib/seo';
 import { errorMessage, formatDate, money, prizeLabel, pretty, tournamentApi, Tournament } from './api';
@@ -75,6 +76,7 @@ function TournamentCard({ tournament }: { tournament: Tournament }) {
               <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
                 <DollarSign className="h-3 w-3" />
                 {Number(tournament.entryFee ?? 0) > 0 ? `${money(tournament.entryFee)} entry` : 'Free entry'}
+                {Number(tournament.entryFee ?? 0) > 0 && <UgxApprox usd={tournament.entryFee} inline className="ml-0.5" />}
               </span>
               <span className="inline-flex items-center gap-1 text-slate-500">
                 <Users className="h-3 w-3" />

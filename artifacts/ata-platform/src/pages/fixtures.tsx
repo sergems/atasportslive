@@ -3,6 +3,7 @@ import { useSEO, makeBreadcrumb, SITE_URL } from '@/lib/seo';
 import { Link } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import { CalendarDays, MapPin, Tv, Swords, ChevronLeft, ChevronRight, Filter } from 'lucide-react';
 import { useAdSlots, AdCard, HorizontalAdBanner } from '@/components/ads';
 
@@ -192,6 +193,7 @@ function FixtureRow({ fixture }: { fixture: Fixture }) {
           <div className="shrink-0 text-right hidden sm:block">
             <span className="text-amber-400 font-mono font-bold text-xs">${fixture.accessPrice.toFixed(2)}</span>
             <p className="text-slate-600 text-[9px]">access</p>
+            <UgxApprox usd={fixture.accessPrice} className="text-right" />
           </div>
         )}
       </div>

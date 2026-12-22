@@ -865,7 +865,7 @@ export default function AdminSettings() {
                 className="bg-slate-800 border-slate-700 text-white font-mono"
                 disabled={isLoading}
               />
-              <p className="text-xs text-slate-500">Units of local currency per $1 USD</p>
+              <p className="text-xs text-slate-500">Units of local currency per $1 USD (also used for the approximate UGX estimates shown next to USD prices on the site)</p>
             </div>
           </div>
 

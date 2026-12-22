@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import {
   ArrowDownLeft, ArrowUpRight, Ticket, Wallet as WalletIcon,
   CreditCard, Clock, ExternalLink, Lock, Smartphone, Bitcoin,
@@ -755,6 +756,7 @@ export default function Wallet() {
                           value={depositAmount} onChange={e => setDepositAmount(e.target.value)}
                           className="bg-slate-800 border-slate-700 text-white h-10 sm:h-11 font-mono pl-7" />
                       </div>
+                      <UgxApprox usd={depositAmount} className="text-right" />
                     </div>
                     {/* Provider */}
                     <div className="space-y-1.5">
@@ -842,6 +844,7 @@ export default function Wallet() {
                       className="bg-slate-800 border-slate-700 text-white h-10 sm:h-11 text-base font-mono pl-7"
                     />
                   </div>
+                  <UgxApprox usd={depositAmount} className="text-right" />
                   <p className="text-[10px] text-slate-500">Minimum deposit: $1.00</p>
                 </div>
                 <Button
@@ -972,6 +975,7 @@ export default function Wallet() {
                       className="bg-slate-800 border-slate-700 text-white h-10 font-mono pl-7"
                     />
                   </div>
+                  <UgxApprox usd={withdrawAmount} className="text-right" />
                   <p className="text-[10px] text-slate-500">
                     Withdrawable: <span className="text-green-400 font-mono font-semibold">${(wallet?.withdrawableBalance || 0).toFixed(2)}</span>
                   </p>
@@ -1149,6 +1153,7 @@ export default function Wallet() {
                         className="bg-slate-800 border-slate-700 text-white h-10 font-mono pl-7"
                       />
                     </div>
+                    <UgxApprox usd={withdrawAmount} className="text-right" />
                     <p className="text-[10px] text-slate-500">
                       Withdrawable: <span className="text-green-400 font-mono font-semibold">${(wallet?.withdrawableBalance || 0).toFixed(2)}</span>
                     </p>

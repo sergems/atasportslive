@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -297,6 +298,7 @@ export default function TournamentDetail() {
             >
               {busy ? 'Processing...' : `Pay ${money(tournament?.entryFee)}`}
             </Button>
+            <UgxApprox usd={tournament?.entryFee} className="text-center" />
           </CardContent>
         </Card>
       );
@@ -322,8 +324,11 @@ export default function TournamentDetail() {
         <CardContent className="space-y-4">
           <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2.5">
             <span className="text-xs text-slate-400">Entry fee</span>
-            <span className="text-sm font-bold text-amber-400">
-              {Number(tournament?.entryFee ?? 0) > 0 ? money(tournament?.entryFee) : 'Free'}
+            <span className="text-right">
+              <span className="block text-sm font-bold text-amber-400">
+                {Number(tournament?.entryFee ?? 0) > 0 ? money(tournament?.entryFee) : 'Free'}
+              </span>
+              <UgxApprox usd={tournament?.entryFee} className="text-right" />
             </span>
           </div>
 
@@ -478,6 +483,9 @@ export default function TournamentDetail() {
             {money(tournament.entryFee)} entry
           </Badge>
         )}
+        {Number(tournament.entryFee ?? 0) > 0 && (
+          <UgxApprox usd={tournament.entryFee} inline />
+        )}
         {prizeLabel(tournament.prize) && (
           <Badge variant="outline" className="border-teal-500/30 bg-teal-500/10 text-[10px] font-bold text-teal-400">
             <Trophy className="mr-1 h-3 w-3" />{prizeLabel(tournament.prize)}
@@ -534,6 +542,7 @@ export default function TournamentDetail() {
                           <div key={`${p.place}-${p.label}`} className="rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2">
                             <p className="text-[10px] uppercase tracking-wider text-slate-500">{p.label || `#${p.place}`}</p>
                             <p className="text-sm font-semibold text-amber-400">{money(p.amount)}</p>
+                            <UgxApprox usd={p.amount} />
                           </div>
                         ))}
                       </div>

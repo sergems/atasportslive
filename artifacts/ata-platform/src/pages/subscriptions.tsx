@@ -20,6 +20,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 
 // ── API helpers ───────────────────────────────────────────────────────────
 
@@ -352,6 +353,7 @@ export default function Subscriptions() {
                     <div className="flex items-baseline gap-1">
                       <span className="text-3xl font-black text-white">${price.toFixed(2)}</span>
                     </div>
+                    <UgxApprox usd={price} />
                     <p className="text-xs text-slate-500">{meta.duration} access</p>
                     {meta.savings && (
                       <p className={`text-xs font-medium ${meta.accent}`}>{meta.savings}</p>
@@ -445,10 +447,13 @@ export default function Subscriptions() {
                           {pendingPlan ? PLAN_META[pendingPlan as keyof typeof PLAN_META]?.label : ''} ({pendingPlan ? PLAN_META[pendingPlan as keyof typeof PLAN_META]?.duration : ''})
                         </span>
                       </div>
-                      <div className="flex justify-between">
+                      <div className="flex justify-between gap-3">
                         <span className="text-slate-500">Amount</span>
-                        <span className="text-white font-mono font-medium">
-                          ${pendingPlan ? (prices?.[pendingPlan] ?? 0).toFixed(2) : '0.00'}
+                        <span className="text-right">
+                          <span className="block text-white font-mono font-medium">
+                            ${pendingPlan ? (prices?.[pendingPlan] ?? 0).toFixed(2) : '0.00'}
+                          </span>
+                          <UgxApprox usd={pendingPlan ? prices?.[pendingPlan] : 0} className="text-right" />
                         </span>
                       </div>
                       <div className="flex justify-between">

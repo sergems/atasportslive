@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import { Trophy, Users, TrendingUp, Clock, AlertCircle, ChevronLeft, CalendarClock, MapPin, Swords, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
@@ -374,6 +375,7 @@ export default function GameDetail() {
                     onChange={(e) => setStakeAmount(e.target.value)}
                     className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500"
                   />
+                  <UgxApprox usd={stakeAmount && parseFloat(stakeAmount) > 0 ? stakeAmount : 0} />
                 </div>
 
                 {stakeAmount && parseFloat(stakeAmount) > 0 && (

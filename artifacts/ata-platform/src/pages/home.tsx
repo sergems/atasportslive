@@ -9,6 +9,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Countdown } from '@/components/ui/countdown';
 import { Play, Trophy, Zap, Megaphone, MapPin, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import tigoPesa from '@assets/6491beebed5bfcd9b9608baf_tigo_pesa_1782470222582.webp';
 import airtelMoney from '@assets/airtel-money-copy_1782470222583.png';
 import mastercard from '@assets/mastercard-symbol_transparentbg_1782470222583.png';
@@ -414,7 +415,10 @@ export default function Home() {
                         {stream.title && <span className="text-slate-500 font-normal normal-case tracking-normal"> — {stream.title}</span>}
                       </span>
                       {stream.accessPrice ? (
-                        <span className="text-sm font-medium text-amber-400 shrink-0 ml-2">${stream.accessPrice.toFixed(2)}</span>
+                        <span className="text-right shrink-0 ml-2">
+                          <span className="block text-sm font-medium text-amber-400">${stream.accessPrice.toFixed(2)}</span>
+                          <UgxApprox usd={stream.accessPrice} className="text-right" />
+                        </span>
                       ) : (
                         <span className="text-sm font-medium text-teal-400 shrink-0 ml-2">FREE</span>
                       )}

@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/lib/auth';
 import { useSEO, makeBreadcrumb, SITE_URL } from '@/lib/seo';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import { Button } from '@/components/ui/button';
 import { Lock, Radio, Users, Wallet, LogIn, Calendar, Timer, Eye, EyeOff, MessageSquare, Send, ChevronUp, Swords, PanelRightClose, PanelRightOpen, Volume2, Volume1, VolumeX, Play, Pause, Maximize, Minimize } from 'lucide-react';
 import { toast } from 'sonner';
@@ -1014,7 +1015,12 @@ function StreamGate({ title, description, sport, thumbnailUrl, prices, selectedS
             <div className="rounded-xl bg-slate-800 border border-slate-700 px-5 py-4">
               <p className="text-slate-400 text-sm mb-1">To watch this broadcast you need to</p>
               <p className="text-white font-semibold text-base">Sign in to your ATA account</p>
-              {!isFree && <p className="text-slate-500 text-xs mt-1">Then choose a subscription — from <span className="text-amber-400 font-mono font-bold">${prices.daily.toFixed(2)}</span>/day</p>}
+              {!isFree && (
+                <p className="text-slate-500 text-xs mt-1">
+                  Then choose a subscription — from <span className="text-amber-400 font-mono font-bold">${prices.daily.toFixed(2)}</span>/day{' '}
+                  <UgxApprox usd={prices.daily} inline />
+                </p>
+              )}
             </div>
             <Link href="/login" className="block">
               <Button className="w-full h-12 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-base gap-2">
@@ -1037,6 +1043,7 @@ function StreamGate({ title, description, sport, thumbnailUrl, prices, selectedS
             <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-5 py-4">
               <p className="text-slate-400 text-xs mb-1">{selectedOption.label} access · {selectedOption.duration}</p>
               <p className="text-amber-400 font-bold text-3xl font-mono">${selectedPrice.toFixed(2)}</p>
+              <UgxApprox usd={selectedPrice} />
               <p className="text-slate-500 text-xs mt-1">Deducted from your ATA wallet balance</p>
             </div>
             <Button onClick={onPurchase} disabled={isPurchasing || !paywallStreamId}
@@ -1373,6 +1380,9 @@ function QuickBetPanel({ token, streamSport }: { token: string | null; streamSpo
                 {placing ? <span className="h-3 w-3 rounded-full border-2 border-slate-950/30 border-t-slate-950 animate-spin" /> : <><Swords className="h-3 w-3" /> Predict</>}
               </button>
             </div>
+            {stake && parseFloat(stake) > 0 && (
+              <UgxApprox usd={stake} className="text-right text-[9px]" />
+            )}
             <p className="text-center text-[9px] text-slate-600">{game.openBetsCount} open · ${parseFloat(game.totalBetPool || '0').toFixed(2)} pool</p>
           </>
         )}

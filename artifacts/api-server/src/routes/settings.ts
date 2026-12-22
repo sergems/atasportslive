@@ -36,6 +36,8 @@ const PUBLIC_SETTING_KEYS = new Set([
   "ch3_yt_player_a", "ch3_yt_player_b", "ch3_yt_player_a_country", "ch3_yt_player_b_country",
   // ── Subscription pricing ─────────────────────────────────────────────────
   "price_daily", "price_weekly", "price_monthly", "price_yearly",
+  // ── USD→UGX estimate rate (shown next to USD prices) ──────────────────────
+  "pawapay_exchange_rate",
   // ── Ad slots (displayed to all visitors on /upcoming and /fixtures) ───────
   "ads_hide_on_mobile",
   "ad_slot_left_1_image",  "ad_slot_left_1_link",  "ad_slot_left_1_enabled",

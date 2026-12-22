@@ -3,6 +3,7 @@ import { useSEO, makeBreadcrumb, SITE_URL } from '@/lib/seo';
 import { Link } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 import { CalendarClock, MapPin, ChevronRight, Tv, Swords } from 'lucide-react';
 import { useAdSlots, AdCard, HorizontalAdBanner } from '@/components/ads';
 
@@ -188,8 +189,11 @@ function EventCard({ event, now }: { event: UnifiedEvent; now: Date }) {
               {isStream ? 'Stream' : 'Match'}
             </span>
             {isStream && event.accessPrice != null && (
-              <span className="text-amber-400 font-mono font-bold text-[10px]">
-                ${event.accessPrice.toFixed(2)}
+              <span className="inline-flex flex-col items-start leading-none">
+                <span className="text-amber-400 font-mono font-bold text-[10px]">
+                  ${event.accessPrice.toFixed(2)}
+                </span>
+                <UgxApprox usd={event.accessPrice} />
               </span>
             )}
           </div>

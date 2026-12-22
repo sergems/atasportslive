@@ -10,6 +10,7 @@ import Hls from 'hls.js';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/auth';
 import { useSEO, makeVideoObject, makeBreadcrumb, SITE_URL } from '@/lib/seo';
+import { UgxApprox } from '@/components/ui/ugx-approx';
 
 export default function StreamDetail() {
   const [, params] = useRoute('/streams/:id');
@@ -107,9 +108,12 @@ export default function StreamDetail() {
               <Lock className="h-12 w-12 text-slate-500 mb-4" />
               <h3 className="text-xl font-bold text-white mb-2">Premium Access Required</h3>
               <p className="text-slate-400 mb-6 text-center max-w-md">Purchase access to watch this live stream.</p>
-              <Button onClick={handlePurchase} disabled={purchaseMutation.isPending} className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-8">
-                {purchaseMutation.isPending ? "Processing..." : `Pay $${stream.accessPrice?.toFixed(2) || '0.00'}`}
-              </Button>
+              <div className="flex flex-col items-center gap-1">
+                <Button onClick={handlePurchase} disabled={purchaseMutation.isPending} className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-8">
+                  {purchaseMutation.isPending ? "Processing..." : `Pay $${stream.accessPrice?.toFixed(2) || '0.00'}`}
+                </Button>
+                <UgxApprox usd={stream.accessPrice} />
+              </div>
             </div>
           )
         ) : stream.status === 'upcoming' ? (
@@ -163,6 +167,7 @@ export default function StreamDetail() {
           <div className="flex flex-col items-end">
              <span className="uppercase text-[10px] font-bold tracking-wider text-slate-500">Access</span>
              <span className="font-mono text-lg text-amber-400">{stream.accessPrice ? `$${stream.accessPrice.toFixed(2)}` : 'FREE'}</span>
+             {stream.accessPrice ? <UgxApprox usd={stream.accessPrice} className="text-right" /> : null}
           </div>
         </div>
       </div>
