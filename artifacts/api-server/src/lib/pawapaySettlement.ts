@@ -10,6 +10,7 @@ import { logger } from "./logger";
 import { creditBonus, findMatchingAutoPromo } from "../routes/promotions";
 import {
   getCheckoutStatus,
+  getDepositStatus,
   getPawapayConfig,
   type CheckoutData,
 } from "./pawapay";
@@ -390,6 +391,57 @@ export async function settlePawapayPayout(
     logger.error({ err, payoutId }, "PawaPay payout failure notification failed");
   }
   return "failed";
+}
+
+/**
+ * Reconcile pending direct (mobile-money push) deposits with PawaPay.
+ * Called periodically by the reconciliation cron and safe to run concurrently
+ * with callbacks (settlement is idempotent).
+ */
+export async function reconcilePawapayDirectDepositTransactions(): Promise<number> {
+  const config = await getPawapayConfig();
+  if (!config) return 0;
+
+  const cutoff = new Date(Date.now() - 2 * 60 * 1000);
+  const pending = await db
+    .select({ transactionId: transactionsTable.transactionId })
+    .from(transactionsTable)
+    .where(
+      and(
+        eq(transactionsTable.paymentMethod, "pawapay"),
+        eq(transactionsTable.type, "deposit"),
+        eq(transactionsTable.status, "pending"),
+        lt(transactionsTable.createdAt, cutoff),
+        sql`coalesce(${transactionsTable.metadata}, '{}')::jsonb->>'flow' IS DISTINCT FROM 'checkout'`
+      )
+    )
+    .orderBy(transactionsTable.createdAt)
+    .limit(50);
+
+  let processed = 0;
+  for (const row of pending) {
+    try {
+      const deposit = await getDepositStatus(config, row.transactionId);
+      if (!deposit) {
+        logger.warn({ depositId: row.transactionId }, "PawaPay reconciliation: direct deposit not found");
+        continue;
+      }
+      let result: CheckoutSettlementResult = "ignored";
+      if (deposit.status === "COMPLETED") {
+        result = await settlePawapayDeposit(row.transactionId, {
+          localAmount: deposit.amount,
+          currency: deposit.currency,
+          gatewayLabel: "PawaPay",
+        });
+      } else if (deposit.status === "FAILED" || deposit.status === "CANCELLED") {
+        result = await failPawapayTransaction(row.transactionId, ["pending"]);
+      }
+      if (result !== "ignored") processed++;
+    } catch (err) {
+      logger.error({ err, depositId: row.transactionId }, "PawaPay reconciliation failed for direct deposit");
+    }
+  }
+  return processed;
 }
 
 /**

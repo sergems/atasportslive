@@ -19,7 +19,9 @@ import {
   getPawapayEnvironmentSetting,
   getAppBaseUrl,
   countryForCurrency,
+  countryCodeForProvider,
   toLocalAmount,
+  toMsisdn,
   initiateDeposit as pawapayInitiateDeposit,
   initiateCheckout as pawapayInitiateCheckout,
   getCheckoutStatus as pawapayGetCheckoutStatus,
@@ -660,8 +662,17 @@ router.get("/admin/wallets", authMiddleware, requireRole("admin"), async (req: A
 router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const { amount, phoneNumber, provider } = req.body;
   const amountUsd = Number(amount);
-  if (!Number.isFinite(amountUsd) || amountUsd <= 0) { res.status(400).json({ error: "Invalid amount" }); return; }
+  if (!Number.isFinite(amountUsd) || amountUsd < 1) {
+    res.status(400).json({ error: "Minimum deposit amount is $1.00" });
+    return;
+  }
   if (!phoneNumber || !provider) { res.status(400).json({ error: "phoneNumber and provider are required" }); return; }
+  const roundedUsd = Math.round(amountUsd * 100) / 100;
+  const msisdn = toMsisdn(String(phoneNumber), countryCodeForProvider(String(provider)));
+  if (!msisdn || msisdn.length < 9 || msisdn.length > 15) {
+    res.status(400).json({ error: "Enter a valid mobile money number" });
+    return;
+  }
 
   if (!(await isGatewayEnabled("pawapay"))) {
     res.status(503).json({ error: "PawaPay is temporarily unavailable. Please try another payment method or contact support." });
@@ -670,21 +681,26 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
 
   const config = await getPawapayConfig();
   if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
+  if (!Number.isFinite(config.exchangeRate) || config.exchangeRate <= 0) {
+    res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+    return;
+  }
 
   const depositId = uuidv4();
-  const localAmount = toLocalAmount(amountUsd, config);
+  const localAmount = toLocalAmount(roundedUsd, config);
   const [tx] = await db.insert(transactionsTable).values({
     transactionId: depositId,
     userId: req.userId!,
     type: "deposit",
-    amount: amountUsd.toFixed(2),
+    amount: roundedUsd.toFixed(2),
     status: "pending",
     paymentMethod: "pawapay",
-    description: `PawaPay deposit (${config.currency} ${localAmount})`,
+    description: `PawaPay deposit (${config.currency} ${localAmount}) to ${msisdn}`,
     metadata: JSON.stringify({
       depositId,
+      flow: "direct",
       provider,
-      phoneNumber,
+      phoneNumber: msisdn,
       currency: config.currency,
       localAmount,
       exchangeRate: config.exchangeRate,
@@ -695,13 +711,20 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
   try {
     const result = await pawapayInitiateDeposit(config, {
       depositId,
-      amount: amountUsd,
-      phoneNumber,
+      amount: roundedUsd,
+      phoneNumber: msisdn,
       provider,
       clientReferenceId: tx.transactionId,
     });
 
-    res.status(201).json({ depositId, status: result.status });
+    res.status(201).json({
+      depositId,
+      status: result.status,
+      amount: roundedUsd,
+      localAmount,
+      currency: config.currency,
+      phoneNumber: msisdn,
+    });
   } catch (err: any) {
     await failPawapayTransaction(depositId, ["pending"]);
     req.log.error({ err }, "PawaPay deposit initiation error");
@@ -716,7 +739,39 @@ router.get("/pawapay/deposit/status", authMiddleware, async (req: AuthRequest, r
     .where(and(eq(transactionsTable.transactionId, depositId as string), eq(transactionsTable.userId, req.userId!)))
     .limit(1);
   if (!tx) { res.status(404).json({ error: "Transaction not found" }); return; }
-  res.json({ status: tx.status, amount: parseFloat(tx.amount as string) });
+
+  let current = tx;
+  if (tx.status === "pending") {
+    const config = await getPawapayConfig();
+    if (config) {
+      try {
+        // Round-trip with PawaPay so a delayed/missed callback doesn't leave the UI stuck.
+        const data = await pawapayGetDepositStatus(config, depositId as string);
+        if (data) {
+          if (data.status === "COMPLETED") {
+            await settlePawapayDeposit(depositId as string, {
+              localAmount: data.amount,
+              currency: data.currency,
+              gatewayLabel: "PawaPay",
+            });
+          } else if (data.status === "FAILED" || data.status === "CANCELLED") {
+            await failPawapayTransaction(depositId as string, ["pending"]);
+          }
+        }
+      } catch (err) {
+        logger.error({ err, depositId }, "PawaPay deposit status refresh failed");
+      }
+      const [fresh] = await db.select().from(transactionsTable)
+        .where(eq(transactionsTable.id, tx.id)).limit(1);
+      if (fresh) current = fresh;
+    }
+  }
+
+  res.json({
+    status: current.status,
+    amount: parseFloat(current.amount as string),
+    depositId,
+  });
 });
 
 router.post("/pawapay/checkout", authMiddleware, async (req: AuthRequest, res): Promise<void> => {

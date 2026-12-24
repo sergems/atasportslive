@@ -81,23 +81,29 @@ async function checkPesapalStatus(ref: string) {
   return res.json() as Promise<{ status: string; amount: number }>;
 }
 
-async function initiatePawapayCheckout(amount: number) {
-  const res = await fetch('/api/wallet/pawapay/checkout', {
+async function initiatePawapayDeposit(amount: number, phoneNumber: string, provider: string) {
+  const res = await fetch('/api/wallet/pawapay/deposit', {
     method: 'POST',
     headers: authHeaders(),
-    body: JSON.stringify({ amount }),
+    body: JSON.stringify({ amount, phoneNumber, provider }),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'PawaPay checkout failed');
+  if (!res.ok) throw new Error(data.error || 'PawaPay deposit failed');
   return data as {
-    checkoutId: string;
+    depositId: string;
     status: string;
-    redirectUrl: string;
-    checkoutCode?: string | null;
     amount: number;
     localAmount?: string;
     currency?: string;
+    phoneNumber?: string;
   };
+}
+
+async function checkPawapayDepositStatus(depositId: string) {
+  const res = await fetch(`/api/wallet/pawapay/deposit/status?depositId=${encodeURIComponent(depositId)}`, { headers: authHeaders() });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Failed to check payment status');
+  return data as { status: string; amount: number; depositId?: string };
 }
 
 async function checkPawapayCheckoutStatus(ref: string) {
@@ -206,6 +212,37 @@ function buildPawapayMsisdn(localPhone: string, provider: string): string {
   return `${code}${digits.replace(/^0+/, '')}`;
 }
 
+type PendingPawapayDeposit = {
+  id: string;
+  msisdn: string;
+  amount: number;
+  at: number;
+};
+
+const PAWAPAY_PENDING_KEY = 'ata_pawapay_pending_deposit';
+const PAWAPAY_PENDING_TTL_MS = 15 * 60 * 1000;
+
+/** Resume polling for an in-flight deposit after a page refresh, within a short window. */
+function loadPendingPawapayDeposit(): PendingPawapayDeposit | null {
+  try {
+    const raw = sessionStorage.getItem(PAWAPAY_PENDING_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as Partial<PendingPawapayDeposit>;
+    if (saved.id && saved.at && Date.now() - saved.at < PAWAPAY_PENDING_TTL_MS) {
+      return {
+        id: saved.id,
+        msisdn: typeof saved.msisdn === 'string' ? saved.msisdn : '',
+        amount: Number(saved.amount) || 0,
+        at: saved.at,
+      };
+    }
+    sessionStorage.removeItem(PAWAPAY_PENDING_KEY);
+  } catch {
+    // Ignore storage failures (private mode, etc.)
+  }
+  return null;
+}
+
 const PAYOUT_METHODS = [
   { value: 'mtn_momo',     label: 'MTN MoMo',           icon: Smartphone, placeholder: 'e.g. 0771234567',        hint: 'Enter your MTN mobile number' },
   { value: 'airtel_money', label: 'Airtel Money',        icon: Smartphone, placeholder: 'e.g. 0751234567',        hint: 'Enter your Airtel mobile number' },
@@ -242,6 +279,9 @@ export default function Wallet() {
   const [withdrawTab, setWithdrawTab] = useState<'pawapay' | 'standard'>('pawapay');
   const [pawapayWithdrawPhone, setPawapayWithdrawPhone] = useState('');
   const [pawapayWithdrawProvider, setPawapayWithdrawProvider] = useState('MTN_MOMO_UGA');
+  const [pawapayDepositPhone, setPawapayDepositPhone] = useState('');
+  const [pawapayDepositProvider, setPawapayDepositProvider] = useState('MTN_MOMO_UGA');
+  const [pendingPawapayDeposit, setPendingPawapayDeposit] = useState<PendingPawapayDeposit | null>(loadPendingPawapayDeposit);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [promoCode, setPromoCode] = useState('');
   const [promoValidation, setPromoValidation] = useState<{ valid: boolean; estimatedBonus?: number; promotionId?: number; termsConditions?: string; name?: string; reason?: string; isBonus?: boolean; type?: string; bonusExpiryDays?: number | null } | null>(null);
@@ -313,6 +353,16 @@ export default function Wallet() {
     },
   });
 
+  const { data: pawapayDepositStatusData } = useQuery({
+    queryKey: ['pawapay-deposit-status', pendingPawapayDeposit?.id],
+    queryFn: () => checkPawapayDepositStatus(pendingPawapayDeposit!.id),
+    enabled: !!pendingPawapayDeposit?.id,
+    refetchInterval: (q) => {
+      const s = q.state.data?.status;
+      return (!s || s === 'pending') ? 3000 : false;
+    },
+  });
+
   useEffect(() => {
     if (paymentStatus === 'success') {
       toast.success('Payment Successful!', { description: 'Your wallet has been credited.' });
@@ -344,16 +394,62 @@ export default function Wallet() {
     }
   }, [pawapayStatusData?.status]);
 
-  const pawapayCheckoutMutation = useMutation({
-    mutationFn: () => initiatePawapayCheckout(parseFloat(depositAmount)),
+  useEffect(() => {
+    if (!pendingPawapayDeposit || !pawapayDepositStatusData) return;
+    const status = pawapayDepositStatusData.status;
+    if (status === 'completed') {
+      const credited = Number(pawapayDepositStatusData.amount) || pendingPawapayDeposit.amount;
+      toast.success('Payment Confirmed!', { description: `$${credited.toFixed(2)} credited to your wallet.` });
+      invalidate();
+      setDepositAmount('');
+      setPawapayDepositPhone('');
+      setPendingPawapayDeposit(null);
+      try { sessionStorage.removeItem(PAWAPAY_PENDING_KEY); } catch {}
+      applyPendingPromo();
+    } else if (status === 'failed' || status === 'rejected') {
+      toast.error('Payment failed or was cancelled.', { description: 'No funds were deducted from your mobile money account.' });
+      invalidate();
+      setPendingPawapayDeposit(null);
+      try {
+        sessionStorage.removeItem(PAWAPAY_PENDING_KEY);
+        sessionStorage.removeItem('ata_pending_promo');
+      } catch {}
+    }
+  }, [pendingPawapayDeposit?.id, pawapayDepositStatusData?.status]);
+
+  const pawapayDepositMutation = useMutation({
+    mutationFn: async () => {
+      const amount = parseFloat(depositAmount);
+      const msisdn = buildPawapayMsisdn(pawapayDepositPhone, pawapayDepositProvider);
+      const data = await initiatePawapayDeposit(amount, msisdn, pawapayDepositProvider);
+      return { ...data, msisdn, amount };
+    },
     onSuccess: (data) => {
-      if (promoCode.trim() && promoValidation?.valid) {
-        sessionStorage.setItem('ata_pending_promo', promoCode.trim().toUpperCase());
-      }
-      window.location.href = data.redirectUrl;
+      const pending: PendingPawapayDeposit = {
+        id: data.depositId,
+        msisdn: data.phoneNumber || data.msisdn,
+        amount: Number(data.amount) || parseFloat(depositAmount),
+        at: Date.now(),
+      };
+      try {
+        sessionStorage.setItem(PAWAPAY_PENDING_KEY, JSON.stringify(pending));
+        if (promoCode.trim() && promoValidation?.valid) {
+          sessionStorage.setItem('ata_pending_promo', promoCode.trim().toUpperCase());
+        }
+      } catch {}
+      setPendingPawapayDeposit(pending);
+      toast.success('Payment prompt sent', {
+        description: `Approve the payment request on ${pending.msisdn} to complete your deposit.`,
+      });
+      invalidate();
     },
     onError: (err: any) => toast.error(err.message),
   });
+
+  const clearPendingPawapayDeposit = () => {
+    setPendingPawapayDeposit(null);
+    try { sessionStorage.removeItem(PAWAPAY_PENDING_KEY); } catch {}
+  };
 
   const pawapayWithdrawMutation = useMutation({
     mutationFn: async () => {
@@ -738,11 +834,46 @@ export default function Wallet() {
                       <p className="text-amber-400/80 mt-0.5">An admin must add the PawaPay API token in Settings before this gateway is available.</p>
                     </div>
                   </div>
+                ) : pendingPawapayDeposit ? (
+                  <div className="rounded-xl border border-green-500/30 bg-green-500/5 p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-green-300 text-sm font-semibold">
+                      <Clock className="h-4 w-4 animate-pulse" />
+                      Waiting for payment approval
+                    </div>
+                    <div className="space-y-1 text-xs text-slate-300">
+                      <p>
+                        We sent a payment request for{' '}
+                        <span className="font-mono font-semibold text-white">${pendingPawapayDeposit.amount.toFixed(2)}</span>
+                        {pendingPawapayDeposit.msisdn && (
+                          <> to <span className="font-mono font-semibold text-white">{pendingPawapayDeposit.msisdn}</span></>
+                        )}
+                        .
+                      </p>
+                      <p className="text-slate-400 leading-relaxed">
+                        Check your phone and enter your mobile money PIN to approve the payment. Your wallet is credited automatically once it completes.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-green-400/80">
+                      <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
+                      Checking payment status…
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={clearPendingPawapayDeposit}
+                      className="w-full border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white h-8 text-xs"
+                    >
+                      Start a new deposit
+                    </Button>
+                    <p className="text-[10px] text-slate-500 text-center">
+                      If the earlier request still completes, it will be credited to your wallet automatically.
+                    </p>
+                  </div>
                 ) : (
                   <>
                     <div className="rounded-lg bg-green-500/10 border border-green-500/20 px-3 py-2 text-xs text-green-300 flex items-center gap-2">
                       <Zap className="h-3.5 w-3.5 shrink-0" />
-                      Pay securely on PawaPay's hosted checkout — choose MTN MoMo, Airtel Money, M-Pesa &amp; more.
+                      Pay directly from your mobile money account — enter the number to be debited.
                     </div>
                     {/* Promo Code */}
                     <div className="space-y-1.5">
@@ -777,6 +908,40 @@ export default function Wallet() {
                         </div>
                       )}
                     </div>
+                    {/* Mobile Network */}
+                    <div className="space-y-1.5">
+                      <Label className="text-slate-300 text-xs sm:text-sm">Mobile Network</Label>
+                      <select
+                        value={pawapayDepositProvider}
+                        onChange={e => setPawapayDepositProvider(e.target.value)}
+                        className="w-full rounded-md bg-slate-800 border border-slate-700 text-white text-sm h-10 px-3 focus:outline-none focus:ring-1 focus:ring-green-500"
+                      >
+                        {PAWAPAY_PROVIDERS.map(p => (
+                          <option key={p.value} value={p.value}>{p.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    {/* Mobile Number */}
+                    <div className="space-y-1.5">
+                      <Label className="text-slate-300 text-xs sm:text-sm">Mobile Number</Label>
+                      <div className="flex items-stretch rounded-md bg-slate-800 border border-slate-700 focus-within:ring-1 focus-within:ring-green-500 overflow-hidden">
+                        <span className="flex items-center gap-1.5 pl-3 pr-2.5 text-white font-mono text-sm border-r border-slate-700 bg-slate-900/50 shrink-0 select-none">
+                          <Phone className="h-4 w-4 text-slate-500" />
+                          {getPawapayDialCode(pawapayDepositProvider)}
+                        </span>
+                        <Input
+                          type="tel"
+                          inputMode="tel"
+                          placeholder={`e.g. ${getPawapayLocalExample(PAWAPAY_PROVIDERS.find(p => p.value === pawapayDepositProvider)?.hint || 'e.g. 771234567')}`}
+                          value={pawapayDepositPhone}
+                          onChange={e => setPawapayDepositPhone(e.target.value)}
+                          className="bg-transparent border-0 rounded-none focus-visible:ring-0 text-white h-10 font-mono flex-1 min-w-0"
+                        />
+                      </div>
+                      <p className="text-[10px] text-slate-500">
+                        Country code <span className="font-mono text-slate-400">{getPawapayDialCode(pawapayDepositProvider)}</span> is set automatically from your selected network. Enter your local number without the leading 0.
+                      </p>
+                    </div>
                     {/* Amount */}
                     <div className="space-y-1.5">
                       <Label className="text-slate-300 text-xs sm:text-sm">Amount (USD)</Label>
@@ -790,18 +955,22 @@ export default function Wallet() {
                       <p className="text-[10px] text-slate-500">Minimum deposit: $1.00</p>
                     </div>
                     <Button
-                      onClick={() => pawapayCheckoutMutation.mutate()}
-                      disabled={!depositAmount || parseFloat(depositAmount) < 1 || pawapayCheckoutMutation.isPending}
+                      onClick={() => pawapayDepositMutation.mutate()}
+                      disabled={
+                        !depositAmount || parseFloat(depositAmount) < 1 ||
+                        !pawapayDepositPhone.trim() ||
+                        pawapayDepositMutation.isPending
+                      }
                       className="w-full bg-green-500 hover:bg-green-400 text-slate-950 font-bold h-10 sm:h-11 gap-2"
                     >
-                      <Zap className="h-4 w-4" />
-                      {pawapayCheckoutMutation.isPending ? 'Redirecting to PawaPay…' : 'Continue to PawaPay'}
-                      {!pawapayCheckoutMutation.isPending && <ExternalLink className="h-3.5 w-3.5 ml-auto opacity-60" />}
+                      <Smartphone className="h-4 w-4" />
+                      {pawapayDepositMutation.isPending ? 'Sending payment request…' : 'Pay with Mobile Money'}
                     </Button>
-                    <p className="text-[10px] text-slate-500 text-center">You'll be redirected to PawaPay's secure checkout page to choose your mobile network and finish payment.</p>
                     <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 flex items-start gap-2">
                       <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                      <p className="text-[11px] text-amber-200/70 leading-relaxed">Complete the payment on PawaPay before returning. If you close the page early, any completed payment is still credited automatically.</p>
+                      <p className="text-[11px] text-amber-200/70 leading-relaxed">
+                        After you tap pay, check your phone and approve the prompt with your mobile money PIN. Funds are deducted directly from the number above.
+                      </p>
                     </div>
                   </>
                 )}

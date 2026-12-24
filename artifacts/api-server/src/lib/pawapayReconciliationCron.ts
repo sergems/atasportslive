@@ -1,5 +1,8 @@
 import { logger } from "./logger";
-import { reconcilePawapayCheckoutTransactions } from "./pawapaySettlement";
+import {
+  reconcilePawapayCheckoutTransactions,
+  reconcilePawapayDirectDepositTransactions,
+} from "./pawapaySettlement";
 
 const INTERVAL_MS = 2 * 60 * 1000;
 const INITIAL_DELAY_MS = 30 * 1000;
@@ -13,10 +16,14 @@ export function startPawapayReconciliationCron(): void {
       return;
     }
     running = true;
-    reconcilePawapayCheckoutTransactions()
-      .then((count) => {
+    Promise.all([
+      reconcilePawapayCheckoutTransactions(),
+      reconcilePawapayDirectDepositTransactions(),
+    ])
+      .then(([checkouts, deposits]) => {
+        const count = checkouts + deposits;
         if (count > 0) {
-          logger.info({ count }, "PawaPay reconciliation processed pending checkouts");
+          logger.info({ checkouts, deposits }, "PawaPay reconciliation processed pending transactions");
         }
       })
       .catch((err) => logger.error({ err }, "PawaPay reconciliation run failed"))
