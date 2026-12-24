@@ -3,8 +3,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildCheckoutRequestBody,
+  countryCodeForProvider,
   countryForCurrency,
   toLocalAmount,
+  toMsisdn,
   type PawapayConfig,
 } from "./pawapay";
 
@@ -37,6 +39,34 @@ describe("toLocalAmount", () => {
   it("converts USD to local currency using the configured rate", () => {
     assert.equal(toLocalAmount(10, config), "37000");
     assert.equal(toLocalAmount(1.5, config), "5550");
+  });
+});
+
+describe("countryCodeForProvider", () => {
+  it("maps provider suffixes to international dial codes", () => {
+    assert.equal(countryCodeForProvider("MTN_MOMO_UGA"), "256");
+    assert.equal(countryCodeForProvider("MPESA_KEN"), "254");
+    assert.equal(countryCodeForProvider("AIRTEL_TZA"), "255");
+    assert.equal(countryCodeForProvider("ORANGE_SEN"), "221");
+    assert.equal(countryCodeForProvider("ORANGE_MLI"), "223");
+  });
+
+  it("falls back to Uganda for unknown providers", () => {
+    assert.equal(countryCodeForProvider("UNKNOWN"), "256");
+  });
+});
+
+describe("toMsisdn", () => {
+  it("normalizes local numbers using the selected country code", () => {
+    assert.equal(toMsisdn("0712345678", "254"), "254712345678");
+    assert.equal(toMsisdn("771234567", "256"), "256771234567");
+    assert.equal(toMsisdn("0771234567", "256"), "256771234567");
+  });
+
+  it("preserves international numbers and strips a trunk zero after the code", () => {
+    assert.equal(toMsisdn("+254712345678", "254"), "254712345678");
+    assert.equal(toMsisdn("00254712345678", "254"), "254712345678");
+    assert.equal(toMsisdn("2540712345678", "254"), "254712345678");
   });
 });
 

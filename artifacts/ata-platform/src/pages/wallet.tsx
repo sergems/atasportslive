@@ -168,6 +168,44 @@ const PAWAPAY_PROVIDERS = [
   { value: 'ORANGE_MLI',      label: '🇲🇱 Orange Money — Mali',              hint: 'e.g. 70123456' },
 ];
 
+const PAWAPAY_DIAL_CODES: Record<string, string> = {
+  UGA: '+256',
+  KEN: '+254',
+  TZA: '+255',
+  RWA: '+250',
+  ZMB: '+260',
+  GHA: '+233',
+  MOZ: '+258',
+  COD: '+243',
+  MWI: '+265',
+  CMR: '+237',
+  SEN: '+221',
+  CIV: '+225',
+  BFA: '+226',
+  TGO: '+228',
+  BEN: '+229',
+  MLI: '+223',
+};
+
+/** Provider values end with the ISO-3 country code (e.g. MTN_MOMO_UGA). */
+function getPawapayDialCode(provider: string): string {
+  return PAWAPAY_DIAL_CODES[provider.slice(-3).toUpperCase()] ?? '+256';
+}
+
+/** Local example number without the trunk zero, since the country code is shown separately. */
+function getPawapayLocalExample(hint: string): string {
+  return hint.replace(/^e\.g\.\s*0?/, '') || '771234567';
+}
+
+/** Build an MSISDN from the local digits plus the network's country code. */
+function buildPawapayMsisdn(localPhone: string, provider: string): string {
+  const code = getPawapayDialCode(provider).slice(1);
+  let digits = localPhone.replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith(code)) digits = digits.slice(code.length);
+  return `${code}${digits.replace(/^0+/, '')}`;
+}
+
 const PAYOUT_METHODS = [
   { value: 'mtn_momo',     label: 'MTN MoMo',           icon: Smartphone, placeholder: 'e.g. 0771234567',        hint: 'Enter your MTN mobile number' },
   { value: 'airtel_money', label: 'Airtel Money',        icon: Smartphone, placeholder: 'e.g. 0751234567',        hint: 'Enter your Airtel mobile number' },
@@ -322,7 +360,11 @@ export default function Wallet() {
       const res = await fetch('/api/wallet/pawapay/withdraw', {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({ amount: parseFloat(withdrawAmount), phoneNumber: pawapayWithdrawPhone.trim(), provider: pawapayWithdrawProvider }),
+        body: JSON.stringify({
+          amount: parseFloat(withdrawAmount),
+          phoneNumber: buildPawapayMsisdn(pawapayWithdrawPhone, pawapayWithdrawProvider),
+          provider: pawapayWithdrawProvider,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Withdrawal failed');
@@ -966,17 +1008,23 @@ export default function Wallet() {
                 {/* Phone */}
                 <div className="space-y-1.5">
                   <Label className="text-slate-300 text-xs sm:text-sm">Mobile Number</Label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
+                  <div className="flex items-stretch rounded-md bg-slate-800 border border-slate-700 focus-within:ring-1 focus-within:ring-green-500 overflow-hidden">
+                    <span className="flex items-center gap-1.5 pl-3 pr-2.5 text-white font-mono text-sm border-r border-slate-700 bg-slate-900/50 shrink-0 select-none">
+                      <Phone className="h-4 w-4 text-slate-500" />
+                      {getPawapayDialCode(pawapayWithdrawProvider)}
+                    </span>
                     <Input
                       type="tel"
-                      placeholder={PAWAPAY_PROVIDERS.find(p => p.value === pawapayWithdrawProvider)?.hint || 'e.g. 0771234567'}
+                      inputMode="tel"
+                      placeholder={`e.g. ${getPawapayLocalExample(PAWAPAY_PROVIDERS.find(p => p.value === pawapayWithdrawProvider)?.hint || 'e.g. 771234567')}`}
                       value={pawapayWithdrawPhone}
                       onChange={e => setPawapayWithdrawPhone(e.target.value)}
-                      className="bg-slate-800 border-slate-700 text-white h-10 font-mono pl-9"
+                      className="bg-transparent border-0 rounded-none focus-visible:ring-0 text-white h-10 font-mono flex-1 min-w-0"
                     />
                   </div>
-                  <p className="text-[10px] text-slate-500">Your registered mobile money number</p>
+                  <p className="text-[10px] text-slate-500">
+                    Country code <span className="font-mono text-slate-400">{getPawapayDialCode(pawapayWithdrawProvider)}</span> is set automatically from your selected network. Enter your local number without the leading 0.
+                  </p>
                 </div>
 
                 <Button

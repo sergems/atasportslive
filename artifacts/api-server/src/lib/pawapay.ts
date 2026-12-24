@@ -77,12 +77,41 @@ export function toLocalAmount(
   return (amountUsd * config.exchangeRate).toFixed(0);
 }
 
-export function toMsisdn(phone: string, defaultCountryCode = "256"): string {
-  const digits = phone.replace(/\D/g, "");
-  if (digits.startsWith("00")) return digits.slice(2);
-  if (digits.startsWith("0")) return defaultCountryCode + digits.slice(1);
-  if (digits.startsWith(defaultCountryCode)) return digits;
-  return defaultCountryCode + digits;
+/** ISO-3 country code (as used in PawaPay provider names) → international dial code. */
+const DIAL_CODES_BY_COUNTRY: Record<string, string> = {
+  UGA: "256",
+  KEN: "254",
+  TZA: "255",
+  RWA: "250",
+  ZMB: "260",
+  GHA: "233",
+  MOZ: "258",
+  COD: "243",
+  MWI: "265",
+  CMR: "237",
+  SEN: "221",
+  CIV: "225",
+  BFA: "226",
+  TGO: "228",
+  BEN: "229",
+  MLI: "223",
+};
+
+/** PawaPay provider names end with the ISO-3 country code (e.g. MTN_MOMO_UGA). */
+export function countryCodeForProvider(provider: string): string {
+  return DIAL_CODES_BY_COUNTRY[provider.slice(-3).toUpperCase()] || "256";
+}
+
+export function toMsisdn(phone: string, countryCode = "256"): string {
+  let digits = phone.replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.startsWith(countryCode)) {
+    // Already has this country's code; still strip a trunk 0 if one was typed after it.
+    return countryCode + digits.slice(countryCode.length).replace(/^0+/, "");
+  }
+  // Local format: drop leading trunk zeros before adding the country code.
+  return countryCode + digits.replace(/^0+/, "");
 }
 
 export function providerForMethod(payoutMethod: string): string {
@@ -119,7 +148,7 @@ export async function initiateDeposit(
     payer: {
       type: "MMO",
       accountDetails: {
-        phoneNumber: toMsisdn(input.phoneNumber),
+        phoneNumber: toMsisdn(input.phoneNumber, countryCodeForProvider(input.provider)),
         provider: input.provider,
       },
     },
@@ -355,7 +384,7 @@ export async function initiatePayout(
     recipient: {
       type: "MMO",
       accountDetails: {
-        phoneNumber: toMsisdn(input.phoneNumber),
+        phoneNumber: toMsisdn(input.phoneNumber, countryCodeForProvider(input.provider)),
         provider: input.provider,
       },
     },
