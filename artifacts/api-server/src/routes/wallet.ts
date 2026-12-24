@@ -252,15 +252,26 @@ router.post("/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<
     return;
   }
 
-  // Determine if PawaPay instant payout can be used (mobile money methods only)
+  // Determine if PawaPay mobile-money payout can be used (mobile money methods only).
+  // Payouts are queued for manager/admin approval before being sent to PawaPay.
   const isMobileMoney = ["mtn_momo", "airtel_money"].includes(userRow.payout_method);
   const pawapayGatewayEnabled = isMobileMoney ? await isGatewayEnabled("pawapay") : false;
   const pawapayConfig = (isMobileMoney && pawapayGatewayEnabled) ? await getPawapayConfig() : null;
-  const useInstantPayout = !!(pawapayConfig && isMobileMoney);
+  const usePawapay = !!(pawapayConfig && isMobileMoney);
 
-  if (useInstantPayout && pawapayConfig) {
-    // PawaPay instant payout — atomic: lock funds + create tx in one transaction
+  if (usePawapay && pawapayConfig) {
+    if (!Number.isFinite(pawapayConfig.exchangeRate) || pawapayConfig.exchangeRate <= 0) {
+      res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+      return;
+    }
     const payoutId = uuidv4();
+    const provider = providerForMethod(userRow.payout_method);
+    const msisdn = toMsisdn(String(userRow.payout_account), countryCodeForProvider(provider));
+    if (!msisdn || msisdn.length < 9 || msisdn.length > 15) {
+      res.status(400).json({ error: "Saved payout number is invalid. Please contact support to update it." });
+      return;
+    }
+    const localAmount = toLocalAmount(Number(amount), pawapayConfig);
     const [tx] = await db.transaction(async (dbTx: any) => {
       await dbTx.update(walletsTable).set({
         withdrawableBalance: sql`withdrawable_balance - ${Number(amount)}`,
@@ -272,38 +283,22 @@ router.post("/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<
         userId: req.userId!,
         type: "withdrawal",
         amount: Number(amount).toFixed(2),
-        status: "approved",
+        status: "pending",
         paymentMethod: "pawapay",
-        reference: userRow.payout_account,
-        description: `Instant withdrawal via PawaPay to ${userRow.payout_method.replace(/_/g, " ")} ${userRow.payout_account}`,
+        reference: msisdn,
+        description: `Withdrawal via PawaPay to ${userRow.payout_method.replace(/_/g, " ")} ${msisdn} (pending approval)`,
+        metadata: JSON.stringify({
+          provider,
+          phoneNumber: msisdn,
+          currency: pawapayConfig.currency,
+          localAmount,
+          exchangeRate: pawapayConfig.exchangeRate,
+          country: countryForCurrency(pawapayConfig.currency),
+          requestedVia: "wallet_withdraw",
+        }),
       }).returning();
     });
-
-    try {
-      await pawapayInitiatePayout(pawapayConfig, {
-        payoutId,
-        amount: Number(amount),
-        phoneNumber: userRow.payout_account,
-        provider: providerForMethod(userRow.payout_method),
-      });
-      res.status(201).json({ ...toTxResponse(tx), instant: true });
-    } catch (err: any) {
-      // Rollback funds atomically if PawaPay call fails
-      await db.transaction(async (dbTx: any) => {
-        await dbTx.update(transactionsTable).set({ status: "failed" }).where(eq(transactionsTable.id, tx.id));
-        await dbTx.update(walletsTable).set({
-          withdrawableBalance: sql`withdrawable_balance + ${Number(amount)}`,
-          availableBalance: sql`available_balance + ${Number(amount)}`,
-          pendingBalance: sql`GREATEST(pending_balance - ${Number(amount)}, 0)`,
-        }).where(eq(walletsTable.userId, req.userId!));
-      });
-      req.log.error({ err }, "PawaPay payout initiation error");
-      const msg = String(err?.message || "Payout gateway error. Please try again.");
-      const hint = /authentication/i.test(msg)
-        ? " Check the PawaPay API token in Admin Settings (it must match the selected sandbox/production environment)."
-        : "";
-      res.status(502).json({ error: `${msg}${hint}` });
-    }
+    res.status(201).json(toTxResponse(tx));
     return;
   }
 
@@ -357,14 +352,73 @@ router.get("/transactions", authMiddleware, async (req: AuthRequest, res): Promi
   res.json({ transactions: txs.map((t: any) => toTxResponse(t)), total: Number(count), page, limit });
 });
 
-router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
   const id = Number(req.params.id);
   const [tx] = await db.select().from(transactionsTable).where(eq(transactionsTable.id, id)).limit(1);
   if (!tx || tx.type !== "withdrawal" || tx.status !== "pending") {
     res.status(400).json({ error: "Invalid withdrawal" });
     return;
   }
-  // Move to "approved" — funds stay locked in pendingBalance until finance confirms payment
+
+  // PawaPay withdrawals are sent to PawaPay only after manager/admin approval.
+  const meta = parseTxMetadata(tx.metadata);
+  const isPawapayWithdrawal = tx.paymentMethod === "pawapay";
+  if (isPawapayWithdrawal) {
+    if (!(await isGatewayEnabled("pawapay"))) {
+      res.status(503).json({ error: "PawaPay is currently disabled. Enable it or reject this withdrawal." });
+      return;
+    }
+    const config = await getPawapayConfig();
+    if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
+    const provider = String(meta.provider || providerForMethod(String(meta.payoutMethod || "")) || "");
+    const phoneNumber = String(meta.phoneNumber || tx.reference || "");
+    const msisdn = toMsisdn(phoneNumber, countryCodeForProvider(provider));
+    if (!provider || !msisdn || msisdn.length < 9 || msisdn.length > 15) {
+      res.status(400).json({ error: "Withdrawal is missing a valid PawaPay provider/phone number." });
+      return;
+    }
+
+    // Mark approved first (funds already locked). Then dispatch to PawaPay.
+    await db.update(transactionsTable).set({ status: "approved" }).where(eq(transactionsTable.id, id));
+    try {
+      await pawapayInitiatePayout(config, {
+        payoutId: tx.transactionId,
+        amount: Number(tx.amount),
+        phoneNumber: msisdn,
+        provider,
+      });
+    } catch (err: any) {
+      await db.update(transactionsTable).set({ status: "pending" }).where(eq(transactionsTable.id, id));
+      req.log.error({ err, withdrawalId: id, transactionId: tx.transactionId }, "PawaPay payout dispatch failed on approval");
+      const msg = String(err?.message || "Payout gateway error. Please try again.");
+      const hint = /authentication/i.test(msg)
+        ? " Check the PawaPay API token in Admin Settings (it must match the selected sandbox/production environment)."
+        : "";
+      res.status(502).json({ error: `${msg}${hint}` });
+      return;
+    }
+
+    const [user] = await db.select().from(usersTable).where(eq(usersTable.id, tx.userId)).limit(1);
+    await notify(tx.userId, "withdrawal_approved", "Withdrawal Approved", `Your withdrawal of $${tx.amount} was approved and sent to PawaPay for processing.`);
+    if (user?.email) {
+      sendMail({
+        to: user.email,
+        subject: "Withdrawal Approved - ATA Sports Live",
+        html: templates.withdrawalApprovedUser({
+          name: user.fullName ?? user.email,
+          amount: parseFloat(tx.amount as string),
+          method: (tx.paymentMethod?.replace(/_/g, " ") ?? "") + " (PawaPay)",
+          account: tx.reference ?? "",
+        }),
+      }).catch((err) => logger.warn({ err }, "email send failed"));
+    }
+
+    const [updated] = await db.select().from(transactionsTable).where(eq(transactionsTable.id, id)).limit(1);
+    res.json(toTxResponse(updated));
+    return;
+  }
+
+  // Manual (non-PawaPay) withdrawal: move to approved for finance processing.
   await db.update(transactionsTable).set({ status: "approved" }).where(eq(transactionsTable.id, id));
   const [user] = await db.select().from(usersTable).where(eq(usersTable.id, tx.userId)).limit(1);
   await notify(tx.userId, "withdrawal_approved", "Withdrawal Approved", `Your withdrawal of $${tx.amount} has been approved and is being processed by our finance team.`);
@@ -373,7 +427,7 @@ router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin
   if (user?.email) {
     sendMail({
       to: user.email,
-      subject: "Withdrawal Approved – ATA Sports Live",
+      subject: "Withdrawal Approved - ATA Sports Live",
       html: templates.withdrawalApprovedUser({
         name: user.fullName ?? user.email,
         amount: parseFloat(tx.amount as string),
@@ -401,7 +455,7 @@ router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin
     if (fu.email) {
       sendMail({
         to: fu.email,
-        subject: `New Withdrawal to Pay – $${parseFloat(tx.amount as string).toFixed(2)} via ${tx.paymentMethod ?? ""}`,
+        subject: `New Withdrawal to Pay - $${parseFloat(tx.amount as string).toFixed(2)} via ${tx.paymentMethod ?? ""}`,
         html: templates.withdrawalFinanceAlert({
           count: approvedCount,
           totalValue: approvedValue,
@@ -455,7 +509,7 @@ router.patch("/finance/mark-paid/:id", authMiddleware, requireRole("admin", "fin
   res.json(toTxResponse(updated));
 });
 
-router.patch("/admin/reject-withdrawal/:id", authMiddleware, requireRole("admin"), async (req: AuthRequest, res): Promise<void> => {
+router.patch("/admin/reject-withdrawal/:id", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
   const id = Number(req.params.id);
   const { note } = req.body as { note?: string };
   const [tx] = await db.select().from(transactionsTable).where(eq(transactionsTable.id, id)).limit(1);
@@ -1087,7 +1141,7 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
     return;
   }
 
-  // Atomic: lock funds + create tx record in one transaction
+  // Queue for manager/admin approval before sending to PawaPay.
   const payoutId = uuidv4();
   const localAmount = toLocalAmount(amountNum, config);
   const [tx] = await db.transaction(async (dbTx: any) => {
@@ -1101,10 +1155,10 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
       userId: req.userId!,
       type: "withdrawal",
       amount: amountNum.toFixed(2),
-      status: "approved",
+      status: "pending",
       paymentMethod: "pawapay",
       reference: msisdn,
-      description: `Instant withdrawal via PawaPay (${provider}) to ${msisdn}`,
+      description: `Withdrawal via PawaPay (${provider}) to ${msisdn} (pending approval)`,
       metadata: JSON.stringify({
         provider,
         phoneNumber: msisdn,
@@ -1112,35 +1166,12 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
         localAmount,
         exchangeRate: config.exchangeRate,
         country: countryForCurrency(config.currency),
+        requestedVia: "pawapay_withdraw",
       }),
     }).returning();
   });
 
-  try {
-    await pawapayInitiatePayout(config, {
-      payoutId,
-      amount: amountNum,
-      phoneNumber: msisdn,
-      provider,
-    });
-    res.status(201).json({ ...toTxResponse(tx), instant: true });
-  } catch (err: any) {
-    // Rollback atomically
-    await db.transaction(async (dbTx: any) => {
-      await dbTx.update(transactionsTable).set({ status: "failed" }).where(eq(transactionsTable.id, tx.id));
-      await dbTx.update(walletsTable).set({
-        withdrawableBalance: sql`withdrawable_balance + ${amountNum}`,
-        availableBalance: sql`available_balance + ${amountNum}`,
-        pendingBalance: sql`GREATEST(pending_balance - ${amountNum}, 0)`,
-      }).where(eq(walletsTable.userId, req.userId!));
-    });
-    req.log.error({ err }, "PawaPay instant withdraw error");
-    const msg = String(err?.message || "Payout gateway error. Please try again.");
-    const hint = /authentication/i.test(msg)
-      ? " Check the PawaPay API token in Admin Settings (it must match the selected sandbox/production environment)."
-      : "";
-    res.status(502).json({ error: `${msg}${hint}` });
-  }
+  res.status(201).json(toTxResponse(tx));
 });
 
 router.get("/pawapay/status", async (_req, res): Promise<void> => {

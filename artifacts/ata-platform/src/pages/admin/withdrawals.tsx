@@ -280,7 +280,7 @@ export default function AdminWithdrawals() {
         <Card className="bg-slate-900 border-primary/20">
           <CardContent className="pt-4 pb-4 px-4">
             <div className="text-2xl font-bold text-blue-400">{(approved as any[]).length}</div>
-            <div className="text-xs text-slate-500 mt-0.5">Approved (finance)</div>
+            <div className="text-xs text-slate-500 mt-0.5">Approved / processing</div>
             <div className="text-xs text-slate-600 font-mono">${totalApprovedValue.toFixed(2)}</div>
           </CardContent>
         </Card>
@@ -302,7 +302,7 @@ export default function AdminWithdrawals() {
       <div className="flex gap-1 bg-slate-800 rounded-lg p-1 w-fit">
         {[
           { key: 'pending',  label: 'Pending Review',    count: (pending as any[]).length,  color: 'text-amber-400' },
-          { key: 'approved', label: 'At Finance',        count: (approved as any[]).length, color: 'text-blue-400' },
+          { key: 'approved', label: 'Approved',          count: (approved as any[]).length, color: 'text-blue-400' },
           { key: 'history',  label: 'History',           count: 0,                          color: '' },
         ].map(({ key, label, count, color }) => (
           <button
@@ -375,15 +375,15 @@ export default function AdminWithdrawals() {
             <Card className="bg-slate-900 border-primary/20">
               <CardContent className="py-14 flex flex-col items-center gap-3 text-center">
                 <CheckCircle2 className="h-10 w-10 text-slate-700" />
-                <p className="text-slate-400 font-medium">Finance queue is clear</p>
-                <p className="text-slate-600 text-sm">No approved withdrawals awaiting payment.</p>
+                <p className="text-slate-400 font-medium">No approved withdrawals</p>
+                <p className="text-slate-600 text-sm">No approved withdrawals awaiting processing or payment.</p>
               </CardContent>
             </Card>
           ) : (
             <div className="space-y-2">
               <div className="rounded-lg bg-blue-500/10 border border-blue-500/20 px-3 py-2 text-xs text-blue-300 flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 shrink-0" />
-                These withdrawals are approved and in the finance payment queue. Finance will process and confirm each payment.
+                These withdrawals are approved. PawaPay payouts are sent automatically after approval and settle via callback; manual payouts are paid by finance.
               </div>
               {(approved as any[]).map((tx: any) => {
                 const MethodIcon = METHOD_ICONS[tx.paymentMethod] ?? Smartphone;
@@ -406,7 +406,7 @@ export default function AdminWithdrawals() {
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
                       <div className="text-white font-mono font-bold">${Number(tx.amount).toFixed(2)}</div>
-                      <Badge className="border text-xs bg-blue-500/15 text-blue-400 border-blue-500/30">At Finance</Badge>
+                      <Badge className="border text-xs bg-blue-500/15 text-blue-400 border-blue-500/30">Approved</Badge>
                       <RecallButton tx={tx} onDone={invalidate} />
                     </div>
                   </div>

@@ -469,7 +469,7 @@ export default function Wallet() {
       return data;
     },
     onSuccess: () => {
-      toast.success('Withdrawal sent!', { description: 'Your funds are on the way to your mobile money account.' });
+      toast.success('Withdrawal requested', { description: 'Pending manager/admin approval. You will be notified once it is approved and sent.' });
       invalidate();
       setWithdrawAmount('');
       setPawapayWithdrawPhone('');
@@ -1086,8 +1086,8 @@ export default function Wallet() {
             </CardTitle>
             {pawapayConfigured && pawapayEnabled ? (
               <div className="flex items-center gap-1.5 mt-0.5">
-                <Zap className="h-3 w-3 text-amber-400" />
-                <p className="text-xs text-amber-400 font-semibold">PawaPay instant withdrawal available — no admin approval</p>
+                <Clock className="h-3 w-3 text-amber-400" />
+                <p className="text-xs text-amber-400 font-semibold">PawaPay withdrawals require manager/admin approval before payout is sent</p>
               </div>
             ) : (
               <p className="text-xs text-slate-500 mt-0.5">All withdrawals are reviewed and approved by admin</p>
@@ -1126,7 +1126,7 @@ export default function Wallet() {
                   onClick={() => setWithdrawTab('pawapay')}
                   className={`flex-1 flex items-center justify-center gap-1 text-[11px] sm:text-xs font-semibold py-1.5 rounded-md transition-colors ${withdrawTab === 'pawapay' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'}`}
                 >
-                  <Zap className="h-3 w-3" /> PawaPay (Instant)
+                  <Smartphone className="h-3 w-3" /> PawaPay (Mobile Money)
                 </button>
                 <button
                   onClick={() => setWithdrawTab('standard')}
@@ -1142,7 +1142,7 @@ export default function Wallet() {
               <div className="space-y-3">
                 <div className="rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2 text-xs text-amber-300 flex items-center gap-2">
                   <Zap className="h-3.5 w-3.5 shrink-0" />
-                  Funds sent directly to your mobile money account across Africa — no waiting.
+                  Submit your withdrawal request. A manager/admin must approve it before the mobile money payout is sent.
                 </div>
 
                 {/* Amount */}
@@ -1352,7 +1352,7 @@ export default function Wallet() {
                     className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold h-10"
                   >
                     <ArrowUpRight className="h-4 w-4 mr-2" />
-                    {withdrawMutation.isPending ? 'Processing…' : 'Request Withdrawal'}
+                    {withdrawMutation.isPending ? 'Submitting...' : 'Request Withdrawal'}
                   </Button>
 
                   <div className="rounded-md bg-slate-800/50 border border-slate-700/50 px-3 py-2 text-[10px] text-slate-500 flex items-start gap-2">
