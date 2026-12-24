@@ -728,7 +728,11 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
   } catch (err: any) {
     await failPawapayTransaction(depositId, ["pending"]);
     req.log.error({ err }, "PawaPay deposit initiation error");
-    res.status(502).json({ error: err.message || "Payment gateway error" });
+    const msg = String(err?.message || "Payment gateway error");
+    const hint = /authentication/i.test(msg)
+      ? " Check the PawaPay API token in Admin Settings (it must match the selected sandbox/production environment)."
+      : "";
+    res.status(502).json({ error: `${msg}${hint}` });
   }
 });
 

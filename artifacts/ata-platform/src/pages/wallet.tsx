@@ -87,8 +87,8 @@ async function initiatePawapayDeposit(amount: number, phoneNumber: string, provi
     headers: authHeaders(),
     body: JSON.stringify({ amount, phoneNumber, provider }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'PawaPay deposit failed');
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data as any)?.error || `PawaPay deposit failed (${res.status})`);
   return data as {
     depositId: string;
     status: string;
@@ -101,14 +101,16 @@ async function initiatePawapayDeposit(amount: number, phoneNumber: string, provi
 
 async function checkPawapayDepositStatus(depositId: string) {
   const res = await fetch(`/api/wallet/pawapay/deposit/status?depositId=${encodeURIComponent(depositId)}`, { headers: authHeaders() });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Failed to check payment status');
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data as any)?.error || `Failed to check payment status (${res.status})`);
   return data as { status: string; amount: number; depositId?: string };
 }
 
 async function checkPawapayCheckoutStatus(ref: string) {
   const res = await fetch(`/api/wallet/pawapay/checkout/status?ref=${encodeURIComponent(ref)}`, { headers: authHeaders() });
-  return res.json() as Promise<{ status: string; amount: number; checkoutCode?: string | null }>;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data as any)?.error || `Failed to check payment status (${res.status})`);
+  return data as { status: string; amount: number; checkoutCode?: string | null };
 }
 
 async function getGatewayStatus() {
