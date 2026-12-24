@@ -294,11 +294,15 @@ router.post("/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<
         await dbTx.update(walletsTable).set({
           withdrawableBalance: sql`withdrawable_balance + ${Number(amount)}`,
           availableBalance: sql`available_balance + ${Number(amount)}`,
-          pendingBalance: sql`pending_balance - ${Number(amount)}`,
+          pendingBalance: sql`GREATEST(pending_balance - ${Number(amount)}, 0)`,
         }).where(eq(walletsTable.userId, req.userId!));
       });
       req.log.error({ err }, "PawaPay payout initiation error");
-      res.status(502).json({ error: err.message || "Payout gateway error. Please try again." });
+      const msg = String(err?.message || "Payout gateway error. Please try again.");
+      const hint = /authentication/i.test(msg)
+        ? " Check the PawaPay API token in Admin Settings (it must match the selected sandbox/production environment)."
+        : "";
+      res.status(502).json({ error: `${msg}${hint}` });
     }
     return;
   }
@@ -1059,8 +1063,23 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
   if (!amount || !Number.isFinite(amountNum) || amountNum <= 0) { res.status(400).json({ error: "Invalid amount" }); return; }
   if (!phoneNumber || !provider) { res.status(400).json({ error: "phoneNumber and provider are required" }); return; }
 
+  if (!(await isGatewayEnabled("pawapay"))) {
+    res.status(503).json({ error: "PawaPay is temporarily unavailable. Please try another payment method or contact support." });
+    return;
+  }
+
   const config = await getPawapayConfig();
   if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
+  if (!Number.isFinite(config.exchangeRate) || config.exchangeRate <= 0) {
+    res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+    return;
+  }
+
+  const msisdn = toMsisdn(String(phoneNumber), countryCodeForProvider(String(provider)));
+  if (!msisdn || msisdn.length < 9 || msisdn.length > 15) {
+    res.status(400).json({ error: "Enter a valid mobile money number" });
+    return;
+  }
 
   const [wallet] = await db.select().from(walletsTable).where(eq(walletsTable.userId, req.userId!)).limit(1);
   if (!wallet || parseFloat(wallet.withdrawableBalance as string) < amountNum) {
@@ -1084,11 +1103,11 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
       amount: amountNum.toFixed(2),
       status: "approved",
       paymentMethod: "pawapay",
-      reference: phoneNumber,
-      description: `Instant withdrawal via PawaPay (${provider}) to ${phoneNumber}`,
+      reference: msisdn,
+      description: `Instant withdrawal via PawaPay (${provider}) to ${msisdn}`,
       metadata: JSON.stringify({
         provider,
-        phoneNumber,
+        phoneNumber: msisdn,
         currency: config.currency,
         localAmount,
         exchangeRate: config.exchangeRate,
@@ -1101,7 +1120,7 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
     await pawapayInitiatePayout(config, {
       payoutId,
       amount: amountNum,
-      phoneNumber,
+      phoneNumber: msisdn,
       provider,
     });
     res.status(201).json({ ...toTxResponse(tx), instant: true });
@@ -1116,7 +1135,11 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
       }).where(eq(walletsTable.userId, req.userId!));
     });
     req.log.error({ err }, "PawaPay instant withdraw error");
-    res.status(502).json({ error: err.message || "Payout gateway error. Please try again." });
+    const msg = String(err?.message || "Payout gateway error. Please try again.");
+    const hint = /authentication/i.test(msg)
+      ? " Check the PawaPay API token in Admin Settings (it must match the selected sandbox/production environment)."
+      : "";
+    res.status(502).json({ error: `${msg}${hint}` });
   }
 });
 

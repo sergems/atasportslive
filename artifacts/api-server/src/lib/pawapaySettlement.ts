@@ -11,6 +11,7 @@ import { creditBonus, findMatchingAutoPromo } from "../routes/promotions";
 import {
   getCheckoutStatus,
   getDepositStatus,
+  getPayoutStatus,
   getPawapayConfig,
   type CheckoutData,
 } from "./pawapay";
@@ -481,6 +482,55 @@ export async function reconcilePawapayCheckoutTransactions(): Promise<number> {
       if (result !== "ignored") processed++;
     } catch (err) {
       logger.error({ err, checkoutId: row.transactionId }, "PawaPay reconciliation failed for checkout");
+    }
+  }
+  return processed;
+}
+
+/**
+ * Reconcile approved PawaPay payouts that may have missed a callback.
+ * Called periodically by the reconciliation cron and safe to run concurrently
+ * with callbacks (settlement is idempotent).
+ */
+export async function reconcilePawapayPayoutTransactions(): Promise<number> {
+  const config = await getPawapayConfig();
+  if (!config) return 0;
+
+  const cutoff = new Date(Date.now() - 2 * 60 * 1000);
+  const pending = await db
+    .select({ transactionId: transactionsTable.transactionId })
+    .from(transactionsTable)
+    .where(
+      and(
+        eq(transactionsTable.paymentMethod, "pawapay"),
+        eq(transactionsTable.type, "withdrawal"),
+        eq(transactionsTable.status, "approved"),
+        lt(transactionsTable.createdAt, cutoff)
+      )
+    )
+    .orderBy(transactionsTable.createdAt)
+    .limit(50);
+
+  let processed = 0;
+  for (const row of pending) {
+    try {
+      const payout = await getPayoutStatus(config, row.transactionId);
+      if (!payout) {
+        logger.warn({ payoutId: row.transactionId }, "PawaPay reconciliation: payout not found");
+        continue;
+      }
+      let result: CheckoutSettlementResult = "ignored";
+      if (payout.status === "COMPLETED") {
+        result = await settlePawapayPayout(row.transactionId, "COMPLETED", {
+          localAmount: payout.amount,
+          currency: payout.currency,
+        });
+      } else if (payout.status === "FAILED" || payout.status === "CANCELLED") {
+        result = await settlePawapayPayout(row.transactionId, payout.status);
+      }
+      if (result !== "ignored") processed++;
+    } catch (err) {
+      logger.error({ err, payoutId: row.transactionId }, "PawaPay reconciliation failed for payout");
     }
   }
   return processed;
