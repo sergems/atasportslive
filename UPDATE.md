@@ -288,7 +288,7 @@ http://45.79.219.243
 
 1. **Log in** with your admin credentials
 2. Go to **Admin → Settings** and confirm Pesapal and PawaPay credentials are present
-3. Confirm `pawapay_callback_token` setting is present — if missing, add it and set the matching token in the PawaPay dashboard
+3. In the PawaPay Dashboard (sandbox and production separately), set the four HTTPS callback URLs: `https://atasportslive.com/api/wallet/pawapay/callback/{deposit,payout,refund,checkout}`. The old `pawapay_callback_token` setting is no longer used and can be removed.
 4. Check the main nav shows **Predictions** (not Bets)
 5. Check **Admin → Predictions** and **Manage Predictions** appear in the sidebar
 6. Check **Admin → Manage Users** shows both ⭐ and 👑 buttons per user

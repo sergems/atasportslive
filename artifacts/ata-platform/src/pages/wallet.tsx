@@ -18,7 +18,7 @@ import { toast } from 'sonner';
 import { getGetWalletQueryKey } from '@workspace/api-client-react';
 import { useAuthStore } from '@/lib/auth-store';
 import { useAuth } from '@/lib/auth';
-import { Link, useSearch } from 'wouter';
+import { Link, useSearch, useLocation } from 'wouter';
 
 function authHeaders(): Record<string, string> {
   const token = useAuthStore.getState().token;
@@ -81,20 +81,28 @@ async function checkPesapalStatus(ref: string) {
   return res.json() as Promise<{ status: string; amount: number }>;
 }
 
-async function initiatePawapayDeposit(amount: number, phoneNumber: string, provider: string) {
-  const res = await fetch('/api/wallet/pawapay/deposit', {
+async function initiatePawapayCheckout(amount: number) {
+  const res = await fetch('/api/wallet/pawapay/checkout', {
     method: 'POST',
     headers: authHeaders(),
-    body: JSON.stringify({ amount, phoneNumber, provider }),
+    body: JSON.stringify({ amount }),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'PawaPay deposit failed');
-  return data as { depositId: string; status: string };
+  if (!res.ok) throw new Error(data.error || 'PawaPay checkout failed');
+  return data as {
+    checkoutId: string;
+    status: string;
+    redirectUrl: string;
+    checkoutCode?: string | null;
+    amount: number;
+    localAmount?: string;
+    currency?: string;
+  };
 }
 
-async function checkPawapayDepositStatus(depositId: string) {
-  const res = await fetch(`/api/wallet/pawapay/deposit/status?depositId=${depositId}`, { headers: authHeaders() });
-  return res.json() as Promise<{ status: string; amount: number }>;
+async function checkPawapayCheckoutStatus(ref: string) {
+  const res = await fetch(`/api/wallet/pawapay/checkout/status?ref=${encodeURIComponent(ref)}`, { headers: authHeaders() });
+  return res.json() as Promise<{ status: string; amount: number; checkoutCode?: string | null }>;
 }
 
 async function getGatewayStatus() {
@@ -104,8 +112,8 @@ async function getGatewayStatus() {
 
 const PAWAPAY_PROVIDERS = [
   // Uganda
-  { value: 'MTN_MOMO_UGA',    label: '🇺🇬 MTN MoMo — Uganda',               hint: 'e.g. 0771234567' },
-  { value: 'AIRTEL_UGA',      label: '🇺🇬 Airtel Money — Uganda',            hint: 'e.g. 0751234567' },
+  { value: 'MTN_MOMO_UGA',      label: '🇺🇬 MTN MoMo — Uganda',               hint: 'e.g. 0771234567' },
+  { value: 'AIRTEL_OAPI_UGA',   label: '🇺🇬 Airtel Money — Uganda',            hint: 'e.g. 0751234567' },
   // Kenya
   { value: 'MPESA_KEN',       label: '🇰🇪 M-Pesa — Kenya',                   hint: 'e.g. 0712345678' },
   { value: 'AIRTEL_KEN',      label: '🇰🇪 Airtel Money — Kenya',             hint: 'e.g. 0733000000' },
@@ -177,9 +185,11 @@ export default function Wallet() {
 
   const { user } = useAuth();
   const search = useSearch();
+  const [, navigate] = useLocation();
   const params = new URLSearchParams(search);
   const paymentStatus = params.get('payment');
   const paymentRef = params.get('ref');
+  const paymentGateway = params.get('gateway');
 
   const queryClient = useQueryClient();
   const { data: wallet, isLoading: loadingWallet } = useGetWallet();
@@ -191,9 +201,6 @@ export default function Wallet() {
   const [depositAmount, setDepositAmount] = useState('');
   const [voucherCode, setVoucherCode] = useState('');
   const [depositTab, setDepositTab] = useState<'pawapay' | 'pesapal' | 'voucher'>('pawapay');
-  const [pawapayPhone, setPawapayPhone] = useState('');
-  const [pawapayProvider, setPawapayProvider] = useState('MTN_MOMO_UGA');
-  const [pawapayDepositId, setPawapayDepositId] = useState<string | null>(null);
   const [withdrawTab, setWithdrawTab] = useState<'pawapay' | 'standard'>('pawapay');
   const [pawapayWithdrawPhone, setPawapayWithdrawPhone] = useState('');
   const [pawapayWithdrawProvider, setPawapayWithdrawProvider] = useState('MTN_MOMO_UGA');
@@ -233,33 +240,46 @@ export default function Wallet() {
   const activeBetsCount = (pendingBetsData?.total ?? 0) + (matchedBetsData?.total ?? 0);
   const lockedAmount = wallet?.pendingBalance ?? 0;
 
+  const applyPendingPromo = () => {
+    const pendingPromo = sessionStorage.getItem('ata_pending_promo');
+    if (!pendingPromo) return;
+    sessionStorage.removeItem('ata_pending_promo');
+    fetch('/api/promotions/apply-code', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ code: pendingPromo }),
+    })
+      .then(r => r.json())
+      .then(d => {
+        if (d.message) toast.success('Promo Applied!', { description: d.message, position: 'top-right' });
+        queryClient.invalidateQueries({ queryKey: ['my-bonuses'] });
+        invalidate();
+      })
+      .catch(() => {});
+  };
+
   const { data: statusData } = useQuery({
     queryKey: ['pesapal-status', paymentRef],
     queryFn: () => checkPesapalStatus(paymentRef!),
-    enabled: !!paymentRef && paymentStatus === 'pending',
+    enabled: !!paymentRef && paymentStatus === 'pending' && paymentGateway !== 'pawapay',
     refetchInterval: (q) => (q.state.data?.status === 'pending' ? 3000 : false),
+  });
+
+  const { data: pawapayStatusData } = useQuery({
+    queryKey: ['pawapay-checkout-status', paymentRef],
+    queryFn: () => checkPawapayCheckoutStatus(paymentRef!),
+    enabled: !!paymentRef && paymentStatus === 'pending' && paymentGateway === 'pawapay',
+    refetchInterval: (q) => {
+      const s = q.state.data?.status;
+      return (!s || s === 'pending') ? 3000 : false;
+    },
   });
 
   useEffect(() => {
     if (paymentStatus === 'success') {
       toast.success('Payment Successful!', { description: 'Your wallet has been credited.' });
       invalidate();
-      const pendingPromo = sessionStorage.getItem('ata_pending_promo');
-      if (pendingPromo) {
-        sessionStorage.removeItem('ata_pending_promo');
-        fetch('/api/promotions/apply-code', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ code: pendingPromo }),
-        })
-          .then(r => r.json())
-          .then(d => {
-            if (d.message) toast.success('Promo Applied!', { description: d.message, position: 'top-right' });
-            queryClient.invalidateQueries({ queryKey: ['my-bonuses'] });
-            invalidate();
-          })
-          .catch(() => {});
-      }
+      applyPendingPromo();
     } else if (paymentStatus === 'error') {
       toast.error('Payment failed or was cancelled.');
     }
@@ -272,40 +292,30 @@ export default function Wallet() {
     }
   }, [statusData?.status]);
 
-  const pawapayMutation = useMutation({
-    mutationFn: () => initiatePawapayDeposit(parseFloat(depositAmount), pawapayPhone.trim(), pawapayProvider),
+  useEffect(() => {
+    if (pawapayStatusData?.status === 'completed') {
+      toast.success('Payment Confirmed!', { description: `$${pawapayStatusData.amount} credited to your wallet.` });
+      invalidate();
+      setDepositAmount('');
+      applyPendingPromo();
+      navigate('/wallet', { replace: true });
+    } else if (pawapayStatusData?.status === 'failed' || pawapayStatusData?.status === 'rejected') {
+      toast.error('Payment failed or was cancelled.');
+      invalidate();
+      navigate('/wallet', { replace: true });
+    }
+  }, [pawapayStatusData?.status]);
+
+  const pawapayCheckoutMutation = useMutation({
+    mutationFn: () => initiatePawapayCheckout(parseFloat(depositAmount)),
     onSuccess: (data) => {
-      setPawapayDepositId(data.depositId);
-      toast.info('Check your phone!', { description: 'A payment prompt has been sent to your mobile number.' });
+      if (promoCode.trim() && promoValidation?.valid) {
+        sessionStorage.setItem('ata_pending_promo', promoCode.trim().toUpperCase());
+      }
+      window.location.href = data.redirectUrl;
     },
     onError: (err: any) => toast.error(err.message),
   });
-
-  const { data: pawapayPollData } = useQuery({
-    queryKey: ['pawapay-deposit-status', pawapayDepositId],
-    queryFn: () => checkPawapayDepositStatus(pawapayDepositId!),
-    enabled: !!pawapayDepositId,
-    refetchInterval: (q) => {
-      const s = q.state.data?.status;
-      return (!s || s === 'pending') ? 3000 : false;
-    },
-  });
-
-  useEffect(() => {
-    if (pawapayPollData?.status === 'completed') {
-      toast.success('Payment Confirmed!', { description: `$${pawapayPollData.amount} credited to your wallet.` });
-      invalidate();
-      setPawapayDepositId(null);
-      setDepositAmount('');
-      setPawapayPhone('');
-      if (promoValidation?.valid && promoCode.trim()) {
-        applyPromoMutation.mutate({});
-      }
-    } else if (pawapayPollData?.status === 'failed') {
-      toast.error('Payment failed or was declined.');
-      setPawapayDepositId(null);
-    }
-  }, [pawapayPollData?.status]);
 
   const pawapayWithdrawMutation = useMutation({
     mutationFn: async () => {
@@ -512,7 +522,11 @@ export default function Wallet() {
       {paymentStatus === 'pending' && (
         <div className="flex items-center gap-3 rounded-lg bg-amber-500/10 border border-amber-500/30 px-4 py-3">
           <Clock className="h-4 w-4 text-amber-400 shrink-0 animate-pulse" />
-          <span className="text-sm text-amber-300">Verifying your payment… this may take a few seconds.</span>
+          <span className="text-sm text-amber-300">
+            {paymentGateway === 'pawapay'
+              ? 'Confirming your PawaPay payment… this may take a few seconds.'
+              : 'Verifying your payment… this may take a few seconds.'}
+          </span>
         </div>
       )}
 
@@ -631,7 +645,7 @@ export default function Wallet() {
             {/* Tabs */}
             <div className="flex gap-1 bg-slate-800 rounded-lg p-1">
               <button
-                onClick={() => { if (pawapayEnabled) { setDepositTab('pawapay'); setPawapayDepositId(null); } }}
+                onClick={() => { if (pawapayEnabled) setDepositTab('pawapay'); }}
                 disabled={!pawapayEnabled}
                 title={!pawapayEnabled ? 'PawaPay is currently unavailable' : undefined}
                 className={`flex-1 flex items-center justify-center gap-1 text-[11px] sm:text-xs font-semibold py-1.5 rounded-md transition-colors
@@ -682,37 +696,11 @@ export default function Wallet() {
                       <p className="text-amber-400/80 mt-0.5">An admin must add the PawaPay API token in Settings before this gateway is available.</p>
                     </div>
                   </div>
-                ) : pawapayDepositId ? (
-                  /* Awaiting phone confirmation */
-                  <div className="space-y-4 py-2">
-                    <div className="flex flex-col items-center gap-3 py-4">
-                      <div className="h-14 w-14 rounded-full bg-green-500/20 border border-green-500/30 flex items-center justify-center animate-pulse">
-                        <Phone className="h-7 w-7 text-green-400" />
-                      </div>
-                      <div className="text-center">
-                        <p className="text-white font-semibold text-sm">Check your phone!</p>
-                        <p className="text-slate-400 text-xs mt-1">A mobile money prompt has been sent to <span className="text-white font-mono">{pawapayPhone}</span>.</p>
-                        <p className="text-slate-500 text-[10px] mt-1">Approve the request to complete your deposit. This page updates automatically.</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
-                      <Clock className="h-3.5 w-3.5 animate-spin" />
-                      Waiting for confirmation…
-                    </div>
-                    <Button
-                      onClick={() => { setPawapayDepositId(null); }}
-                      variant="ghost"
-                      size="sm"
-                      className="w-full text-slate-500 hover:text-white h-8 text-xs"
-                    >
-                      Cancel / Try again
-                    </Button>
-                  </div>
                 ) : (
                   <>
                     <div className="rounded-lg bg-green-500/10 border border-green-500/20 px-3 py-2 text-xs text-green-300 flex items-center gap-2">
                       <Zap className="h-3.5 w-3.5 shrink-0" />
-                      Pay instantly with mobile money across Africa — MTN, Airtel, M-Pesa &amp; more.
+                      Pay securely on PawaPay's hosted checkout — choose MTN MoMo, Airtel Money, M-Pesa &amp; more.
                     </div>
                     {/* Promo Code */}
                     <div className="space-y-1.5">
@@ -757,42 +745,22 @@ export default function Wallet() {
                           className="bg-slate-800 border-slate-700 text-white h-10 sm:h-11 font-mono pl-7" />
                       </div>
                       <UgxApprox usd={depositAmount} className="text-right" />
-                    </div>
-                    {/* Provider */}
-                    <div className="space-y-1.5">
-                      <Label className="text-slate-300 text-xs sm:text-sm">Mobile Network</Label>
-                      <select
-                        value={pawapayProvider}
-                        onChange={e => setPawapayProvider(e.target.value)}
-                        className="w-full rounded-md bg-slate-800 border border-slate-700 text-white text-sm h-10 px-3 focus:outline-none focus:ring-1 focus:ring-green-500"
-                      >
-                        {PAWAPAY_PROVIDERS.map(p => (
-                          <option key={p.value} value={p.value}>{p.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    {/* Phone */}
-                    <div className="space-y-1.5">
-                      <Label className="text-slate-300 text-xs sm:text-sm">Mobile Number</Label>
-                      <div className="relative">
-                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
-                        <Input
-                          type="tel" placeholder={PAWAPAY_PROVIDERS.find(p => p.value === pawapayProvider)?.hint || 'e.g. 0771234567'}
-                          value={pawapayPhone} onChange={e => setPawapayPhone(e.target.value)}
-                          className="bg-slate-800 border-slate-700 text-white h-10 font-mono pl-9"
-                        />
-                      </div>
-                      <p className="text-[10px] text-slate-500">Your registered mobile money number</p>
+                      <p className="text-[10px] text-slate-500">Minimum deposit: $1.00</p>
                     </div>
                     <Button
-                      onClick={() => pawapayMutation.mutate()}
-                      disabled={!depositAmount || parseFloat(depositAmount) < 1 || !pawapayPhone.trim() || pawapayMutation.isPending}
+                      onClick={() => pawapayCheckoutMutation.mutate()}
+                      disabled={!depositAmount || parseFloat(depositAmount) < 1 || pawapayCheckoutMutation.isPending}
                       className="w-full bg-green-500 hover:bg-green-400 text-slate-950 font-bold h-10 sm:h-11 gap-2"
                     >
                       <Zap className="h-4 w-4" />
-                      {pawapayMutation.isPending ? 'Sending prompt…' : 'Pay with PawaPay'}
+                      {pawapayCheckoutMutation.isPending ? 'Redirecting to PawaPay…' : 'Continue to PawaPay'}
+                      {!pawapayCheckoutMutation.isPending && <ExternalLink className="h-3.5 w-3.5 ml-auto opacity-60" />}
                     </Button>
-                    <p className="text-[10px] text-slate-500 text-center">You will receive a mobile money prompt on your phone.</p>
+                    <p className="text-[10px] text-slate-500 text-center">You'll be redirected to PawaPay's secure checkout page to choose your mobile network and finish payment.</p>
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 flex items-start gap-2">
+                      <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                      <p className="text-[11px] text-amber-200/70 leading-relaxed">Complete the payment on PawaPay before returning. If you close the page early, any completed payment is still credited automatically.</p>
+                    </div>
                   </>
                 )}
               </div>

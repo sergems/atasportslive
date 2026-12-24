@@ -891,10 +891,11 @@ export default function AdminSettings() {
           <div className="rounded-md bg-slate-800/50 border border-slate-700 px-3 py-2.5 text-xs text-slate-500 space-y-1.5">
             <p className="font-semibold text-slate-400">How it works</p>
             <ul className="space-y-1 list-disc list-inside">
-              <li>Users select PawaPay on the Wallet deposit page, enter their mobile number &amp; network.</li>
-              <li>A mobile money prompt is pushed directly to their phone — no redirect needed.</li>
-              <li>On approval, PawaPay sends a callback and the wallet is credited instantly.</li>
-              <li>Withdrawals for MTN MoMo and Airtel Money users are processed automatically — no admin approval queue.</li>
+              <li>Deposits use PawaPay Checkouts: users enter a USD amount, are redirected to PawaPay's hosted page, and choose their mobile money network there.</li>
+              <li>After payment, PawaPay calls back and the wallet is credited automatically; pending checkouts are also reconciled every 2 minutes.</li>
+              <li>Withdrawals for MTN MoMo and Airtel Money users are processed automatically via PawaPay Payouts — no admin approval queue.</li>
+              <li>In the PawaPay Dashboard, set callbacks for <span className="font-mono text-slate-400">Deposits: /api/wallet/pawapay/callback/deposit</span>, <span className="font-mono text-slate-400">Payouts: /api/wallet/pawapay/callback/payout</span>, <span className="font-mono text-slate-400">Refunds: /api/wallet/pawapay/callback/refund</span>, and <span className="font-mono text-slate-400">Checkouts: /api/wallet/pawapay/callback/checkout</span> (all under your public HTTPS domain).</li>
+              <li>Signed PawaPay callbacks are verified with PawaPay's public keys; every deposit/payout status is also confirmed directly with PawaPay before wallet balances change.</li>
             </ul>
           </div>
         </CardContent>

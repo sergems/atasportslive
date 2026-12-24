@@ -16,10 +16,26 @@ import {
 } from "../lib/pesapal";
 import {
   getPawapayConfig,
+  getPawapayEnvironmentSetting,
+  getAppBaseUrl,
+  countryForCurrency,
+  toLocalAmount,
   initiateDeposit as pawapayInitiateDeposit,
+  initiateCheckout as pawapayInitiateCheckout,
+  getCheckoutStatus as pawapayGetCheckoutStatus,
+  getDepositStatus as pawapayGetDepositStatus,
+  getPayoutStatus as pawapayGetPayoutStatus,
   initiatePayout as pawapayInitiatePayout,
   providerForMethod,
 } from "../lib/pawapay";
+import { verifyPawapayCallbackRequest } from "../lib/pawapayCallbacks";
+import {
+  failPawapayTransaction,
+  parseTxMetadata,
+  settlePawapayCheckout,
+  settlePawapayDeposit,
+  settlePawapayPayout,
+} from "../lib/pawapaySettlement";
 
 const router = Router();
 
@@ -31,20 +47,33 @@ async function getSetting(key: string): Promise<string | null> {
 }
 
 /**
- * Verify a PawaPay callback request using a shared secret stored in settings.
- * If `pawapay_callback_token` is not configured the callback is allowed through
- * (backwards-compatible), but a warning is logged.
- * PawaPay sends the token as: Authorization: Bearer <token>
+ * Authenticate a PawaPay callback. PawaPay signs callbacks with RFC-9421 HTTP
+ * Message Signatures (`sig-pp`, ECDSA P-256) when signing is enabled; any
+ * callback that carries signature headers must verify. Unsigned callbacks are
+ * allowed through only because handlers always confirm the authoritative
+ * status via PawaPay's API before touching any wallet balance.
  */
-async function verifyPawapayCallback(req: any): Promise<boolean> {
-  const token = await getSetting("pawapay_callback_token");
-  if (!token) {
-    logger.warn({ path: req.path }, "PawaPay callback: no token configured — accepting without verification");
-    return true;
+async function authorizePawapayCallback(
+  req: any,
+  res: any,
+  kind: "deposit" | "payout" | "refund" | "checkout"
+): Promise<boolean> {
+  const environment = await getPawapayEnvironmentSetting();
+  const valid = await verifyPawapayCallbackRequest(
+    {
+      method: req.method,
+      headers: req.headers,
+      rawBody: (req as any).rawBody,
+    },
+    kind,
+    environment
+  );
+  if (!valid) {
+    logger.warn({ ip: req.ip, path: req.path }, "PawaPay callback rejected: invalid signature");
+    res.status(401).json({ error: "Invalid callback signature" });
+    return false;
   }
-  const authHeader = req.headers?.authorization as string | undefined;
-  const provided = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : authHeader;
-  return provided === token;
+  return true;
 }
 
 /**
@@ -630,7 +659,8 @@ router.get("/admin/wallets", authMiddleware, requireRole("admin"), async (req: A
 
 router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const { amount, phoneNumber, provider } = req.body;
-  if (!amount || Number(amount) <= 0) { res.status(400).json({ error: "Invalid amount" }); return; }
+  const amountUsd = Number(amount);
+  if (!Number.isFinite(amountUsd) || amountUsd <= 0) { res.status(400).json({ error: "Invalid amount" }); return; }
   if (!phoneNumber || !provider) { res.status(400).json({ error: "phoneNumber and provider are required" }); return; }
 
   if (!(await isGatewayEnabled("pawapay"))) {
@@ -642,37 +672,38 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
   if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
 
   const depositId = uuidv4();
+  const localAmount = toLocalAmount(amountUsd, config);
   const [tx] = await db.insert(transactionsTable).values({
     transactionId: depositId,
     userId: req.userId!,
     type: "deposit",
-    amount: Number(amount).toFixed(2),
+    amount: amountUsd.toFixed(2),
     status: "pending",
     paymentMethod: "pawapay",
-    description: `PawaPay deposit (${config.currency} ${(Number(amount) * config.exchangeRate).toFixed(0)})`,
-    metadata: JSON.stringify({ depositId, provider, phoneNumber }),
+    description: `PawaPay deposit (${config.currency} ${localAmount})`,
+    metadata: JSON.stringify({
+      depositId,
+      provider,
+      phoneNumber,
+      currency: config.currency,
+      localAmount,
+      exchangeRate: config.exchangeRate,
+      country: countryForCurrency(config.currency),
+    }),
   }).returning();
 
   try {
-    const host = `${req.protocol}://${req.get("host")}`;
     const result = await pawapayInitiateDeposit(config, {
       depositId,
-      amount: Number(amount),
+      amount: amountUsd,
       phoneNumber,
       provider,
-      callbackUrl: `${host}/api/wallet/pawapay/callback/deposit`,
       clientReferenceId: tx.transactionId,
     });
 
-    if (result.status === "REJECTED") {
-      await db.update(transactionsTable).set({ status: "failed" }).where(eq(transactionsTable.id, tx.id));
-      res.status(400).json({ error: result.failureReason?.failureMessage || "Deposit rejected by provider" });
-      return;
-    }
-
     res.status(201).json({ depositId, status: result.status });
   } catch (err: any) {
-    await db.update(transactionsTable).set({ status: "failed" }).where(eq(transactionsTable.id, tx.id));
+    await failPawapayTransaction(depositId, ["pending"]);
     req.log.error({ err }, "PawaPay deposit initiation error");
     res.status(502).json({ error: err.message || "Payment gateway error" });
   }
@@ -688,157 +719,329 @@ router.get("/pawapay/deposit/status", authMiddleware, async (req: AuthRequest, r
   res.json({ status: tx.status, amount: parseFloat(tx.amount as string) });
 });
 
-router.post("/pawapay/callback/deposit", async (req, res): Promise<void> => {
-  res.status(200).json({ ok: true }); // Acknowledge immediately
-  if (!(await verifyPawapayCallback(req))) {
-    logger.warn({ ip: req.ip }, "PawaPay deposit callback rejected: invalid token");
+router.post("/pawapay/checkout", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
+  const amountUsd = Number(req.body?.amount);
+  if (!Number.isFinite(amountUsd) || amountUsd < 1) {
+    res.status(400).json({ error: "Minimum deposit amount is $1.00" });
     return;
   }
-  const { depositId, status } = req.body as { depositId?: string; status?: string };
-  if (!depositId || !status) return;
+  const roundedUsd = Math.round(amountUsd * 100) / 100;
+
+  if (!(await isGatewayEnabled("pawapay"))) {
+    res.status(503).json({ error: "PawaPay is temporarily unavailable. Please try another payment method or contact support." });
+    return;
+  }
+
+  const config = await getPawapayConfig();
+  if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
+  if (!Number.isFinite(config.exchangeRate) || config.exchangeRate <= 0) {
+    res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+    return;
+  }
+
+  const checkoutId = uuidv4();
+  const localAmount = toLocalAmount(roundedUsd, config);
+  const country = countryForCurrency(config.currency);
+  const returnUrl = `${getAppBaseUrl()}/wallet?payment=pending&gateway=pawapay&ref=${checkoutId}`;
+
+  const [tx] = await db.insert(transactionsTable).values({
+    transactionId: checkoutId,
+    userId: req.userId!,
+    type: "deposit",
+    amount: roundedUsd.toFixed(2),
+    status: "pending",
+    paymentMethod: "pawapay",
+    description: `PawaPay Checkout (${config.currency} ${localAmount})`,
+    metadata: JSON.stringify({
+      flow: "checkout",
+      checkoutId,
+      provider: "pawapay_checkout",
+      currency: config.currency,
+      localAmount,
+      exchangeRate: config.exchangeRate,
+      country,
+    }),
+  }).returning();
+
+  try {
+    const result = await pawapayInitiateCheckout(config, {
+      checkoutId,
+      amountUsd: roundedUsd,
+      returnUrl,
+      clientReferenceId: checkoutId,
+    });
+    if (!result.redirectUrl) {
+      throw new Error("PawaPay did not return a checkout redirect URL");
+    }
+
+    await db.update(transactionsTable).set({
+      reference: result.checkoutCode ?? null,
+      metadata: JSON.stringify({
+        flow: "checkout",
+        checkoutId,
+        provider: "pawapay_checkout",
+        currency: config.currency,
+        localAmount,
+        exchangeRate: config.exchangeRate,
+        country,
+        checkoutCode: result.checkoutCode ?? null,
+      }),
+    }).where(eq(transactionsTable.id, tx.id));
+
+    res.status(201).json({
+      checkoutId,
+      transactionId: checkoutId,
+      status: result.status,
+      redirectUrl: result.redirectUrl,
+      checkoutCode: result.checkoutCode ?? null,
+      amount: roundedUsd,
+      localAmount,
+      currency: config.currency,
+    });
+  } catch (err: any) {
+    await failPawapayTransaction(checkoutId, ["pending"]);
+    req.log.error({ err, checkoutId }, "PawaPay checkout initiation error");
+    res.status(502).json({ error: err.message || "Payment gateway error" });
+  }
+});
+
+router.get("/pawapay/checkout/status", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
+  const ref = typeof req.query.ref === "string" ? req.query.ref : "";
+  if (!ref) { res.status(400).json({ error: "ref required" }); return; }
+
+  const [tx] = await db.select().from(transactionsTable)
+    .where(and(eq(transactionsTable.transactionId, ref), eq(transactionsTable.userId, req.userId!)))
+    .limit(1);
+  if (
+    !tx ||
+    tx.type !== "deposit" ||
+    tx.paymentMethod !== "pawapay" ||
+    parseTxMetadata(tx.metadata).flow !== "checkout"
+  ) {
+    res.status(404).json({ error: "Transaction not found" });
+    return;
+  }
+
+  let current = tx;
+  if (tx.status === "pending") {
+    const config = await getPawapayConfig();
+    if (config) {
+      try {
+        const checkout = await pawapayGetCheckoutStatus(config, ref);
+        if (checkout) {
+          await settlePawapayCheckout(checkout);
+        }
+      } catch (err) {
+        logger.error({ err, ref }, "PawaPay checkout status refresh failed");
+      }
+      const [fresh] = await db.select().from(transactionsTable)
+        .where(eq(transactionsTable.id, tx.id)).limit(1);
+      if (fresh) current = fresh;
+    }
+  }
+
+  res.json({
+    status: current.status,
+    amount: parseFloat(current.amount as string),
+    checkoutCode: current.reference,
+  });
+});
+
+router.post("/pawapay/callback/deposit", async (req, res): Promise<void> => {
+  if (!(await authorizePawapayCallback(req, res, "deposit"))) return;
+  const { depositId } = (req.body ?? {}) as { depositId?: string };
+  if (!depositId) { res.status(200).json({ ok: true, ignored: true }); return; }
 
   const [tx] = await db.select().from(transactionsTable)
     .where(eq(transactionsTable.transactionId, depositId)).limit(1);
-  if (!tx || tx.status !== "pending") return;
+  if (!tx || tx.type !== "deposit" || tx.paymentMethod !== "pawapay") {
+    res.status(200).json({ ok: true, ignored: true });
+    return;
+  }
+  if (tx.status !== "pending") {
+    res.status(200).json({ ok: true, status: tx.status, ignored: true });
+    return;
+  }
 
-  if (status === "COMPLETED") {
-    await db.update(transactionsTable).set({ status: "completed" }).where(eq(transactionsTable.id, tx.id));
-    const amt = parseFloat(tx.amount as string);
-    await db.update(walletsTable).set({
-      balance: sql`balance + ${amt}`,
-      availableBalance: sql`available_balance + ${amt}`,
-      withdrawableBalance: sql`withdrawable_balance + ${amt}`,
-    }).where(eq(walletsTable.userId, tx.userId));
-    await notify(tx.userId, "deposit_received", "Deposit Confirmed", `$${amt.toFixed(2)} credited to your wallet via PawaPay.`);
-    const matchingPromo = await findMatchingAutoPromo(amt);
-    if (matchingPromo) {
-      const already = await db.select().from(promotionTermsAcceptanceTable)
-        .where(and(eq(promotionTermsAcceptanceTable.userId, tx.userId), eq(promotionTermsAcceptanceTable.promotionId, matchingPromo.id))).limit(1);
-      if (!already.length) {
-        await notify(tx.userId, "deposit_received", "🎁 Bonus Waiting!", `Go to your Wallet to claim your bonus.`);
-      } else {
-        await creditBonus(tx.userId, matchingPromo, amt);
-      }
+  const config = await getPawapayConfig();
+  if (!config) { res.status(503).json({ error: "PawaPay is not configured" }); return; }
+
+  try {
+    // Round-trip to PawaPay before crediting so forged/unsigned callbacks cannot mint balance.
+    const data = await pawapayGetDepositStatus(config, depositId);
+    if (!data) {
+      logger.warn({ depositId }, "PawaPay deposit callback: deposit not found at provider");
+      res.status(200).json({ ok: true, status: "NOT_FOUND", ignored: true });
+      return;
     }
-    logger.info({ depositId }, "PawaPay deposit confirmed via callback");
-  } else if (status === "FAILED" || status === "CANCELLED") {
-    await db.update(transactionsTable).set({ status: "failed" }).where(eq(transactionsTable.id, tx.id));
-    logger.info({ depositId, status }, "PawaPay deposit failed");
+
+    let result: string = "ignored";
+    if (data.status === "COMPLETED") {
+      result = await settlePawapayDeposit(depositId, {
+        localAmount: data.amount,
+        currency: data.currency,
+        gatewayLabel: "PawaPay",
+      });
+    } else if (data.status === "FAILED" || data.status === "CANCELLED") {
+      result = await failPawapayTransaction(depositId, ["pending"]);
+    }
+    logger.info({ depositId, providerStatus: data.status, result }, "PawaPay deposit callback processed");
+    res.status(200).json({ ok: true, status: data.status, result });
+  } catch (err) {
+    logger.error({ err, depositId }, "PawaPay deposit callback failed");
+    res.status(500).json({ error: "Callback processing failed" });
   }
 });
 
 router.post("/pawapay/callback/payout", async (req, res): Promise<void> => {
-  res.status(200).json({ ok: true }); // Acknowledge immediately
-  if (!(await verifyPawapayCallback(req))) {
-    logger.warn({ ip: req.ip }, "PawaPay payout callback rejected: invalid token");
-    return;
-  }
-  const { payoutId, status } = req.body as { payoutId?: string; status?: string };
-  if (!payoutId || !status) return;
+  if (!(await authorizePawapayCallback(req, res, "payout"))) return;
+  const { payoutId } = (req.body ?? {}) as { payoutId?: string };
+  if (!payoutId) { res.status(200).json({ ok: true, ignored: true }); return; }
 
   const [tx] = await db.select().from(transactionsTable)
     .where(eq(transactionsTable.transactionId, payoutId)).limit(1);
-  if (!tx) return;
+  if (!tx || tx.type !== "withdrawal" || tx.paymentMethod !== "pawapay") {
+    res.status(200).json({ ok: true, ignored: true });
+    return;
+  }
+  if (tx.status !== "approved" && tx.status !== "pending") {
+    res.status(200).json({ ok: true, status: tx.status, ignored: true });
+    return;
+  }
 
-  if (status === "COMPLETED" && tx.status === "approved") {
-    await db.update(transactionsTable).set({ status: "completed" }).where(eq(transactionsTable.id, tx.id));
-    await db.update(walletsTable).set({
-      balance: sql`balance - ${parseFloat(tx.amount as string)}`,
-      pendingBalance: sql`pending_balance - ${parseFloat(tx.amount as string)}`,
-    }).where(eq(walletsTable.userId, tx.userId));
-    await notify(tx.userId, "withdrawal_approved", "Withdrawal Sent", `$${parseFloat(tx.amount as string).toFixed(2)} has been sent to your mobile money account.`);
-    logger.info({ payoutId }, "PawaPay payout completed");
-  } else if ((status === "FAILED" || status === "CANCELLED") && (tx.status === "approved" || tx.status === "pending")) {
-    await db.update(transactionsTable).set({ status: "rejected" }).where(eq(transactionsTable.id, tx.id));
-    const amt = parseFloat(tx.amount as string);
-    await db.update(walletsTable).set({
-      withdrawableBalance: sql`withdrawable_balance + ${amt}`,
-      availableBalance: sql`available_balance + ${amt}`,
-      pendingBalance: sql`pending_balance - ${amt}`,
-    }).where(eq(walletsTable.userId, tx.userId));
-    await notify(tx.userId, "withdrawal_rejected", "Withdrawal Failed", `Your withdrawal of $${parseFloat(tx.amount as string).toFixed(2)} via PawaPay failed. Funds returned to wallet.`);
-    logger.warn({ payoutId, status }, "PawaPay payout failed — funds returned");
+  const config = await getPawapayConfig();
+  if (!config) { res.status(503).json({ error: "PawaPay is not configured" }); return; }
+
+  try {
+    const data = await pawapayGetPayoutStatus(config, payoutId);
+    if (!data) {
+      logger.warn({ payoutId }, "PawaPay payout callback: payout not found at provider");
+      res.status(200).json({ ok: true, status: "NOT_FOUND", ignored: true });
+      return;
+    }
+
+    let result: string = "ignored";
+    if (data.status === "COMPLETED") {
+      result = await settlePawapayPayout(payoutId, "COMPLETED", {
+        localAmount: data.amount,
+        currency: data.currency,
+      });
+    } else if (data.status === "FAILED" || data.status === "CANCELLED") {
+      result = await settlePawapayPayout(payoutId, data.status);
+    }
+    logger.info({ payoutId, providerStatus: data.status, result }, "PawaPay payout callback processed");
+    res.status(200).json({ ok: true, status: data.status, result });
+  } catch (err) {
+    logger.error({ err, payoutId }, "PawaPay payout callback failed");
+    res.status(500).json({ error: "Callback processing failed" });
   }
 });
 
 router.post("/pawapay/callback/refund", async (req, res): Promise<void> => {
-  res.status(200).json({ ok: true }); // Acknowledge immediately
-  if (!(await verifyPawapayCallback(req))) {
-    logger.warn({ ip: req.ip }, "PawaPay refund callback rejected: invalid token");
-    return;
-  }
-  const { refundId, depositId, status, amount } = req.body as {
+  if (!(await authorizePawapayCallback(req, res, "refund"))) return;
+  const { refundId, status, amount, currency, depositId } = (req.body ?? {}) as {
     refundId?: string;
-    depositId?: string;
     status?: string;
-    amount?: number;
+    amount?: string | number;
+    currency?: string;
+    depositId?: string;
   };
+  // Refund initiation is not implemented yet; acknowledge and audit only.
+  logger.info(
+    { refundId, depositId, status, amount, currency },
+    "PawaPay refund callback received (audit only)"
+  );
+  res.status(200).json({ ok: true });
+});
 
-  logger.info({ refundId, depositId, status, amount }, "PawaPay refund callback received");
+router.post("/pawapay/callback/checkout", async (req, res): Promise<void> => {
+  if (!(await authorizePawapayCallback(req, res, "checkout"))) return;
+  const { checkoutId } = (req.body ?? {}) as { checkoutId?: string };
+  if (!checkoutId) { res.status(200).json({ ok: true, ignored: true }); return; }
 
-  if (!depositId || !status) return;
-
-  // Find the original deposit transaction
   const [tx] = await db.select().from(transactionsTable)
-    .where(eq(transactionsTable.transactionId, depositId)).limit(1);
-  if (!tx) {
-    logger.warn({ refundId, depositId }, "PawaPay refund: original deposit transaction not found");
+    .where(eq(transactionsTable.transactionId, checkoutId)).limit(1);
+  if (
+    !tx ||
+    tx.type !== "deposit" ||
+    tx.paymentMethod !== "pawapay" ||
+    parseTxMetadata(tx.metadata).flow !== "checkout"
+  ) {
+    res.status(200).json({ ok: true, ignored: true });
+    return;
+  }
+  if (tx.status !== "pending") {
+    res.status(200).json({ ok: true, status: tx.status, ignored: true });
     return;
   }
 
-  if (status === "COMPLETED") {
-    const refundAmt = amount ? parseFloat(String(amount)) : parseFloat(tx.amount as string);
-    // Deduct refunded amount from wallet
-    await db.update(walletsTable).set({
-      balance: sql`balance - ${refundAmt}`,
-      withdrawableBalance: sql`withdrawable_balance - ${refundAmt}`,
-      availableBalance: sql`available_balance - ${refundAmt}`,
-    }).where(eq(walletsTable.userId, tx.userId));
-    await notify(tx.userId, "deposit_received", "Deposit Refunded", `A refund of $${refundAmt.toFixed(2)} has been processed on your account.`);
-    logger.info({ refundId, depositId, refundAmt }, "PawaPay refund completed");
-  } else if (status === "FAILED" || status === "CANCELLED") {
-    logger.warn({ refundId, depositId, status }, "PawaPay refund failed or cancelled");
+  const config = await getPawapayConfig();
+  if (!config) { res.status(503).json({ error: "PawaPay is not configured" }); return; }
+
+  try {
+    const checkout = await pawapayGetCheckoutStatus(config, checkoutId);
+    if (!checkout) {
+      logger.warn({ checkoutId }, "PawaPay checkout callback: checkout not found at provider");
+      res.status(200).json({ ok: true, status: "NOT_FOUND", ignored: true });
+      return;
+    }
+    const result = await settlePawapayCheckout(checkout);
+    logger.info({ checkoutId, providerStatus: checkout.status, result }, "PawaPay checkout callback processed");
+    res.status(200).json({ ok: true, status: checkout.status, result });
+  } catch (err) {
+    logger.error({ err, checkoutId }, "PawaPay checkout callback failed");
+    res.status(500).json({ error: "Callback processing failed" });
   }
 });
 
 router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<void> => {
   const { amount, phoneNumber, provider } = req.body;
-  if (!amount || Number(amount) <= 0) { res.status(400).json({ error: "Invalid amount" }); return; }
+  const amountNum = Number(amount);
+  if (!amount || !Number.isFinite(amountNum) || amountNum <= 0) { res.status(400).json({ error: "Invalid amount" }); return; }
   if (!phoneNumber || !provider) { res.status(400).json({ error: "phoneNumber and provider are required" }); return; }
 
   const config = await getPawapayConfig();
   if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
 
   const [wallet] = await db.select().from(walletsTable).where(eq(walletsTable.userId, req.userId!)).limit(1);
-  if (!wallet || parseFloat(wallet.withdrawableBalance as string) < Number(amount)) {
+  if (!wallet || parseFloat(wallet.withdrawableBalance as string) < amountNum) {
     res.status(400).json({ error: "Insufficient withdrawable balance" });
     return;
   }
 
   // Atomic: lock funds + create tx record in one transaction
   const payoutId = uuidv4();
+  const localAmount = toLocalAmount(amountNum, config);
   const [tx] = await db.transaction(async (dbTx: any) => {
     await dbTx.update(walletsTable).set({
-      withdrawableBalance: sql`withdrawable_balance - ${Number(amount)}`,
-      availableBalance: sql`available_balance - ${Number(amount)}`,
-      pendingBalance: sql`pending_balance + ${Number(amount)}`,
+      withdrawableBalance: sql`withdrawable_balance - ${amountNum}`,
+      availableBalance: sql`available_balance - ${amountNum}`,
+      pendingBalance: sql`pending_balance + ${amountNum}`,
     }).where(eq(walletsTable.userId, req.userId!));
     return dbTx.insert(transactionsTable).values({
       transactionId: payoutId,
       userId: req.userId!,
       type: "withdrawal",
-      amount: Number(amount).toFixed(2),
+      amount: amountNum.toFixed(2),
       status: "approved",
       paymentMethod: "pawapay",
       reference: phoneNumber,
       description: `Instant withdrawal via PawaPay (${provider}) to ${phoneNumber}`,
+      metadata: JSON.stringify({
+        provider,
+        phoneNumber,
+        currency: config.currency,
+        localAmount,
+        exchangeRate: config.exchangeRate,
+        country: countryForCurrency(config.currency),
+      }),
     }).returning();
   });
 
   try {
     await pawapayInitiatePayout(config, {
       payoutId,
-      amount: Number(amount),
+      amount: amountNum,
       phoneNumber,
       provider,
     });
@@ -848,9 +1051,9 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
     await db.transaction(async (dbTx: any) => {
       await dbTx.update(transactionsTable).set({ status: "failed" }).where(eq(transactionsTable.id, tx.id));
       await dbTx.update(walletsTable).set({
-        withdrawableBalance: sql`withdrawable_balance + ${Number(amount)}`,
-        availableBalance: sql`available_balance + ${Number(amount)}`,
-        pendingBalance: sql`pending_balance - ${Number(amount)}`,
+        withdrawableBalance: sql`withdrawable_balance + ${amountNum}`,
+        availableBalance: sql`available_balance + ${amountNum}`,
+        pendingBalance: sql`GREATEST(pending_balance - ${amountNum}, 0)`,
       }).where(eq(walletsTable.userId, req.userId!));
     });
     req.log.error({ err }, "PawaPay instant withdraw error");

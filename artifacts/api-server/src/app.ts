@@ -46,7 +46,14 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json());
+app.use(
+  express.json({
+    // Preserve exact bytes so RFC-9421 callback signatures can be verified.
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 

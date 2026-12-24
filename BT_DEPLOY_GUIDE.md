@@ -249,7 +249,7 @@ Because the database was rebuilt from `bt.sql`, confirm the following:
 
 1. **Log in** at `http://45.79.219.243` with your admin credentials
 2. Go to **Admin → Settings** and confirm Pesapal and PawaPay credentials are present
-3. If you added a `pawapay_callback_token` setting for webhook security, confirm it is present — if missing, add it now and configure the matching token in the PawaPay dashboard
+3. In the PawaPay Dashboard (sandbox and production separately), configure the four callback URLs on your public HTTPS domain: `/api/wallet/pawapay/callback/deposit`, `/api/wallet/pawapay/callback/payout`, `/api/wallet/pawapay/callback/refund`, and `/api/wallet/pawapay/callback/checkout` (e.g. `https://atasportslive.com/api/wallet/pawapay/callback/checkout`)
 4. **Change the admin password** if needed: Profile → Change Password
 5. Test a login, view a stream, and browse events to confirm the UI is working end-to-end
 
@@ -471,4 +471,11 @@ docker compose ps
 scp bt.sql root@45.79.219.243:/opt/ata/bt.sql
 ```
 
-**`pawapay_callback_token`** is a new security setting introduced in the latest update. After deployment, set a strong random token in Admin → Settings (key: `pawapay_callback_token`) and configure the same token in your PawaPay dashboard as the callback `Authorization: Bearer` header value. Until you do, PawaPay callbacks are accepted without verification (a warning is logged).
+**PawaPay callbacks are configured in the PawaPay Dashboard, not with a shared token.** `pawapay_callback_token` is no longer used; remove it from Admin → Settings if present. Set these HTTPS callback URLs (trusted certificate, separate sandbox/production dashboards):
+
+- Deposits: `https://atasportslive.com/api/wallet/pawapay/callback/deposit`
+- Payouts: `https://atasportslive.com/api/wallet/pawapay/callback/payout`
+- Refunds: `https://atasportslive.com/api/wallet/pawapay/callback/refund`
+- Checkouts: `https://atasportslive.com/api/wallet/pawapay/callback/checkout`
+
+PawaPay may send RFC-9421 signed callbacks (`Signature`/`Signature-Input` label `sig-pp`); the API verifies them against PawaPay's public keys. Unsigned callbacks never change wallet balances directly — every deposit, checkout, and payout is confirmed via PawaPay's status API before settlement, and pending checkouts are reconciled automatically every 2 minutes. Deposits use PawaPay Checkouts (hosted payment page); the `pawapay_currency` and `pawapay_exchange_rate` settings fix the local amount shown on the checkout page.
