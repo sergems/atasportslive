@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { authMiddleware, requireRole, type AuthRequest } from "../middlewares/auth";
 import { sendMail } from "../lib/mailer";
+import { notifyStreamLive } from "../lib/notify";
 
 const router = Router();
 
@@ -122,6 +123,8 @@ async function cfInputIsLive(uid?: string, hlsUrl?: string): Promise<boolean> {
 // stream-access infrastructure handles the paywall automatically.
 // All writes are wrapped in a single transaction so mutual-exclusion is atomic.
 router.post("/sync-cf", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+  let wentLiveStreamId: number | null = null;
+  let wentLiveTitle = "";
   try {
     await db.transaction(async (tx: any) => {
       const rows = await tx.execute(sql`SELECT key, value FROM settings WHERE key LIKE 'cf_%' OR key = 'yt_stream_db_id'`);
@@ -148,12 +151,13 @@ router.post("/sync-cf", authMiddleware, requireRole("admin", "manager"), async (
       }
 
       const existing = await tx.execute(
-        sql`SELECT id FROM streams WHERE stream_key = '__cf_default__' ORDER BY id LIMIT 1`
+        sql`SELECT id, status FROM streams WHERE stream_key = '__cf_default__' ORDER BY id LIMIT 1`
       );
-      const existingRow = (existing.rows as { id: number }[])[0];
+      const existingRow = (existing.rows as { id: number; status?: string }[])[0];
       let streamId: number;
 
       if (existingRow) {
+        if (isLive && existingRow.status !== "live") { wentLiveStreamId = existingRow.id; wentLiveTitle = title; }
         await tx.execute(
           sql`UPDATE streams SET title = ${title}, status = ${status}::stream_status, access_price = ${price}, updated_at = NOW() WHERE id = ${existingRow.id}`
         );
@@ -165,6 +169,7 @@ router.post("/sync-cf", authMiddleware, requireRole("admin", "manager"), async (
               RETURNING id`
         );
         streamId = (inserted.rows as { id: number }[])[0].id;
+        if (isLive) { wentLiveStreamId = streamId; wentLiveTitle = title; }
       }
 
       await tx.execute(
@@ -174,6 +179,7 @@ router.post("/sync-cf", authMiddleware, requireRole("admin", "manager"), async (
 
       res.json({ ok: true, streamId });
     });
+    if (wentLiveStreamId !== null) void notifyStreamLive(wentLiveStreamId, wentLiveTitle);
   } catch (err: any) {
     res.status(500).json({ error: err.message || "sync-cf failed" });
   }
@@ -181,6 +187,8 @@ router.post("/sync-cf", authMiddleware, requireRole("admin", "manager"), async (
 
 // Sync the YouTube default stream record — mirrors sync-cf logic.
 router.post("/sync-yt", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
+  let wentLiveStreamId: number | null = null;
+  let wentLiveTitle = "";
   try {
     await db.transaction(async (tx: any) => {
       const rows = await tx.execute(sql`SELECT key, value FROM settings WHERE key LIKE 'yt_%' OR key = 'cf_stream_db_id'`);
@@ -214,12 +222,13 @@ router.post("/sync-yt", authMiddleware, requireRole("admin", "manager"), async (
       }
 
       const existing = await tx.execute(
-        sql`SELECT id FROM streams WHERE stream_key = '__yt_default__' ORDER BY id LIMIT 1`
+        sql`SELECT id, status FROM streams WHERE stream_key = '__yt_default__' ORDER BY id LIMIT 1`
       );
-      const existingRow = (existing.rows as { id: number }[])[0];
+      const existingRow = (existing.rows as { id: number; status?: string }[])[0];
       let streamId: number;
 
       if (existingRow) {
+        if (isLive && existingRow.status !== "live") { wentLiveStreamId = existingRow.id; wentLiveTitle = title; }
         await tx.execute(
           sql`UPDATE streams SET title = ${title}, status = ${status}::stream_status, access_price = ${price}, updated_at = NOW() WHERE id = ${existingRow.id}`
         );
@@ -231,6 +240,7 @@ router.post("/sync-yt", authMiddleware, requireRole("admin", "manager"), async (
               RETURNING id`
         );
         streamId = (inserted.rows as { id: number }[])[0].id;
+        if (isLive) { wentLiveStreamId = streamId; wentLiveTitle = title; }
       }
 
       await tx.execute(
@@ -240,6 +250,7 @@ router.post("/sync-yt", authMiddleware, requireRole("admin", "manager"), async (
 
       res.json({ ok: true, streamId });
     });
+    if (wentLiveStreamId !== null) void notifyStreamLive(wentLiveStreamId, wentLiveTitle);
   } catch (err: any) {
     if (!res.headersSent) res.status(500).json({ error: err.message || "sync-yt failed" });
   }
@@ -293,6 +304,8 @@ async function syncChannelCf(channel: 2 | 3, res: any): Promise<void> {
   const ytDbIdK  = `ch${channel}_yt_stream_db_id`;
   const streamKey = `__ch${channel}_cf_default__`;
   const dbIdKey  = `ch${channel}_cf_stream_db_id`;
+  let wentLiveStreamId: number | null = null;
+  let wentLiveTitle = "";
   try {
     await db.transaction(async (tx: any) => {
       const rows = await tx.execute(sql`SELECT key, value FROM settings WHERE key LIKE ${`ch${channel}_%`}`);
@@ -307,19 +320,22 @@ async function syncChannelCf(channel: 2 | 3, res: any): Promise<void> {
         const ytDbId = s[ytDbIdK] ? Number(s[ytDbIdK]) : null;
         if (ytDbId) await tx.execute(sql`UPDATE streams SET status = 'upcoming'::stream_status, updated_at = NOW() WHERE id = ${ytDbId}`);
       }
-      const existing = await tx.execute(sql`SELECT id FROM streams WHERE stream_key = ${streamKey} ORDER BY id LIMIT 1`);
-      const existingRow = (existing.rows as { id: number }[])[0];
+      const existing = await tx.execute(sql`SELECT id, status FROM streams WHERE stream_key = ${streamKey} ORDER BY id LIMIT 1`);
+      const existingRow = (existing.rows as { id: number; status?: string }[])[0];
       let streamId: number;
       if (existingRow) {
+        if (isLive && existingRow.status !== "live") { wentLiveStreamId = existingRow.id; wentLiveTitle = title; }
         await tx.execute(sql`UPDATE streams SET title = ${title}, status = ${status}::stream_status, access_price = ${price}, updated_at = NOW() WHERE id = ${existingRow.id}`);
         streamId = existingRow.id;
       } else {
         const inserted = await tx.execute(sql`INSERT INTO streams (title, sport, status, start_time, access_price, stream_key, viewer_count, updated_at) VALUES (${title}, 'other'::sport_type, ${status}::stream_status, NOW(), ${price}, ${streamKey}, 0, NOW()) RETURNING id`);
         streamId = (inserted.rows as { id: number }[])[0].id;
+        if (isLive) { wentLiveStreamId = streamId; wentLiveTitle = title; }
       }
       await tx.execute(sql`INSERT INTO settings (key, value, updated_at) VALUES (${dbIdKey}, ${streamId.toString()}, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`);
       if (!res.headersSent) res.json({ ok: true, streamId });
     });
+    if (wentLiveStreamId !== null) void notifyStreamLive(wentLiveStreamId, wentLiveTitle);
   } catch (err: any) {
     if (!res.headersSent) res.status(500).json({ error: err.message || `sync-ch${channel}-cf failed` });
   }
@@ -331,6 +347,8 @@ async function syncChannelYt(channel: 2 | 3, res: any): Promise<void> {
   const cfDbIdK  = `ch${channel}_cf_stream_db_id`;
   const streamKey = `__ch${channel}_yt_default__`;
   const dbIdKey   = `ch${channel}_yt_stream_db_id`;
+  let wentLiveStreamId: number | null = null;
+  let wentLiveTitle = "";
   try {
     await db.transaction(async (tx: any) => {
       const rows = await tx.execute(sql`SELECT key, value FROM settings WHERE key LIKE ${`ch${channel}_%`}`);
@@ -350,19 +368,22 @@ async function syncChannelYt(channel: 2 | 3, res: any): Promise<void> {
         const cfDbId = s[cfDbIdK] ? Number(s[cfDbIdK]) : null;
         if (cfDbId) await tx.execute(sql`UPDATE streams SET status = 'upcoming'::stream_status, updated_at = NOW() WHERE id = ${cfDbId}`);
       }
-      const existing = await tx.execute(sql`SELECT id FROM streams WHERE stream_key = ${streamKey} ORDER BY id LIMIT 1`);
-      const existingRow = (existing.rows as { id: number }[])[0];
+      const existing = await tx.execute(sql`SELECT id, status FROM streams WHERE stream_key = ${streamKey} ORDER BY id LIMIT 1`);
+      const existingRow = (existing.rows as { id: number; status?: string }[])[0];
       let streamId: number;
       if (existingRow) {
+        if (isLive && existingRow.status !== "live") { wentLiveStreamId = existingRow.id; wentLiveTitle = title; }
         await tx.execute(sql`UPDATE streams SET title = ${title}, status = ${status}::stream_status, access_price = ${price}, updated_at = NOW() WHERE id = ${existingRow.id}`);
         streamId = existingRow.id;
       } else {
         const inserted = await tx.execute(sql`INSERT INTO streams (title, sport, status, start_time, access_price, stream_key, viewer_count, updated_at) VALUES (${title}, 'other'::sport_type, ${status}::stream_status, NOW(), ${price}, ${streamKey}, 0, NOW()) RETURNING id`);
         streamId = (inserted.rows as { id: number }[])[0].id;
+        if (isLive) { wentLiveStreamId = streamId; wentLiveTitle = title; }
       }
       await tx.execute(sql`INSERT INTO settings (key, value, updated_at) VALUES (${dbIdKey}, ${streamId.toString()}, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`);
       if (!res.headersSent) res.json({ ok: true, streamId });
     });
+    if (wentLiveStreamId !== null) void notifyStreamLive(wentLiveStreamId, wentLiveTitle);
   } catch (err: any) {
     if (!res.headersSent) res.status(500).json({ error: err.message || `sync-ch${channel}-yt failed` });
   }

@@ -1,7 +1,8 @@
-import { db, notificationsTable } from "@workspace/db";
+import { db, notificationsTable, usersTable } from "@workspace/db";
 import type { InferInsertModel } from "drizzle-orm";
 import type { WebSocket } from "ws";
-import { sendPushToUser } from "./push";
+import { sendPushToUser, sendPushToAll } from "./push";
+import { logger } from "./logger";
 
 export const wsClients = new Map<number, WebSocket>();
 export const wsStreamClients = new Map<number, Set<WebSocket>>();
@@ -47,5 +48,40 @@ export async function notify(
     body: message,
     url: "/(tabs)/more/dashboard",
     data: { notificationId: String(notification.id), type },
+  });
+}
+
+/**
+ * Announce that an event has gone live to every user:
+ *  - an in-app notification row for each user (bell/inbox on web & mobile),
+ *  - a WebSocket toast for users currently online on web,
+ *  - an FCM push to every registered mobile device.
+ * Callers must only invoke this on an actual transition into "live".
+ * Stored with the existing "general" type (no enum migration needed);
+ * the realtime/push payload carries type "stream_live".
+ */
+export async function notifyStreamLive(streamId: number, eventTitle: string): Promise<void> {
+  const title = "Live Now";
+  const message = `${eventTitle} is live now — tap to watch!`;
+  try {
+    const users = await db.select({ id: usersTable.id }).from(usersTable);
+    for (let i = 0; i < users.length; i += 500) {
+      const chunk = users.slice(i, i + 500);
+      if (!chunk.length) continue;
+      await db.insert(notificationsTable).values(
+        chunk.map((u) => ({ userId: u.id, type: "general" as const, title, message, read: false }))
+      );
+    }
+  } catch (err) {
+    logger.error({ err, streamId }, "Failed to create go-live in-app notifications");
+  }
+
+  broadcastToAll({ type: "stream_live", title, message, streamId });
+
+  void sendPushToAll({
+    title: "Live now — don't miss it!",
+    body: message,
+    url: "/(tabs)/live",
+    data: { type: "stream_live", streamId: String(streamId) },
   });
 }

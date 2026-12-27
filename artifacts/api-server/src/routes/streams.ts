@@ -3,8 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import { db, streamsTable, streamAccessTable, walletsTable, transactionsTable, gamesTable, bonusTransactionsTable, usersTable } from "@workspace/db";
 import { eq, desc, sql, and, gt, ne, or, gte, isNull } from "drizzle-orm";
 import { authMiddleware, requireRole, type AuthRequest } from "../middlewares/auth";
-import { notify, wsStreamClients } from "../lib/notify";
-import { sendPushToAll } from "../lib/push";
+import { notify, notifyStreamLive, wsStreamClients } from "../lib/notify";
 
 const router = Router();
 
@@ -179,14 +178,9 @@ router.patch("/:id", authMiddleware, requireRole("admin", "manager"), async (req
   const [stream] = await db.update(streamsTable).set(updates).where(eq(streamsTable.id, id)).returning();
   res.json(toStream(stream));
 
-  // Free FCM broadcast when an event actually transitions to live.
+  // Notify all users (in-app + WebSocket + FCM push) on transition to live.
   if (status === "live" && previous?.status !== "live") {
-    void sendPushToAll({
-      title: "Live now",
-      body: `${stream.title} is streaming now — tap to watch`,
-      url: "/(tabs)/live",
-      data: { type: "stream_live", streamId: String(stream.id) },
-    });
+    void notifyStreamLive(stream.id, stream.title);
   }
 });
 
@@ -460,12 +454,19 @@ router.get("/:id/access/check", authMiddleware, async (req: AuthRequest, res): P
 
 router.patch("/:id/go-live", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {
   const { hlsUrl, streamKey } = req.body;
+  const id = Number(req.params.id);
+  const [previous] = await db.select().from(streamsTable).where(eq(streamsTable.id, id)).limit(1);
+  if (!previous) { res.status(404).json({ error: "Stream not found" }); return; }
   const [stream] = await db
     .update(streamsTable)
     .set({ status: "live", hlsUrl, streamKey: streamKey || null })
-    .where(eq(streamsTable.id, Number(req.params.id)))
+    .where(eq(streamsTable.id, id))
     .returning();
   res.json(toStream(stream));
+
+  if (previous.status !== "live") {
+    void notifyStreamLive(stream.id, stream.title);
+  }
 });
 
 router.patch("/:id/end", authMiddleware, requireRole("admin", "manager"), async (req: AuthRequest, res): Promise<void> => {

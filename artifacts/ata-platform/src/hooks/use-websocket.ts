@@ -72,6 +72,11 @@ export function useWebSocket() {
               toast.warning(data.title || 'Stream Expiring', { description: data.message });
               queryClient.invalidateQueries({ queryKey: getListNotificationsQueryKey() });
               break;
+            case 'stream_live':
+              toast.success(data.title || 'Live Now', { description: data.message, duration: 10000 });
+              queryClient.invalidateQueries({ queryKey: getListNotificationsQueryKey() });
+              queryClient.invalidateQueries({ predicate: (q) => JSON.stringify(q.queryKey).includes('stream') });
+              break;
             case 'bet_won':
               toast.success(data.title || 'You Won!', { description: data.message, duration: 6000 });
               queryClient.invalidateQueries({ queryKey: getGetWalletQueryKey() });
