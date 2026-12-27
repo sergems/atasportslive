@@ -102,11 +102,12 @@ async function notifyDepositConfirmation(
   gatewayLabel: string
 ): Promise<void> {
   try {
+    void gatewayLabel; // Never name the gateway to users; deposits are credited "via finance".
     await notify(
       userId,
       "deposit_received",
       "Deposit Confirmed",
-      `$${amount.toFixed(2)} credited to your wallet via ${gatewayLabel}.`
+      `$${amount.toFixed(2)} credited to your wallet via finance.`
     );
 
     const matchingPromo = await findMatchingAutoPromo(amount);
@@ -212,7 +213,7 @@ export async function settlePawapayDeposit(
 
   const amt = parseFloat(updated.amount as string);
   logger.info({ transactionId, amount: amt }, "PawaPay deposit settled");
-  await notifyDepositConfirmation(updated.userId, amt, options.gatewayLabel || "PawaPay");
+  await notifyDepositConfirmation(updated.userId, amt, options.gatewayLabel || "finance");
   return "completed";
 }
 
@@ -247,7 +248,7 @@ export async function settlePawapayCheckout(
     return settlePawapayDeposit(checkout.checkoutId, {
       localAmount: completedAttempt?.amount,
       currency: completedAttempt?.currency,
-      gatewayLabel: "PawaPay Checkout",
+      gatewayLabel: "finance",
     });
   }
   if (
@@ -386,7 +387,7 @@ export async function settlePawapayPayout(
       refunded.userId,
       "withdrawal_rejected",
       "Withdrawal Failed",
-      `Your withdrawal of $${amt.toFixed(2)} via PawaPay failed. Funds returned to wallet.`
+      `Your withdrawal of $${amt.toFixed(2)} via finance failed. Funds returned to wallet.`
     );
   } catch (err) {
     logger.error({ err, payoutId }, "PawaPay payout failure notification failed");
@@ -432,7 +433,7 @@ export async function reconcilePawapayDirectDepositTransactions(): Promise<numbe
         result = await settlePawapayDeposit(row.transactionId, {
           localAmount: deposit.amount,
           currency: deposit.currency,
-          gatewayLabel: "PawaPay",
+          gatewayLabel: "finance",
         });
       } else if (deposit.status === "FAILED" || deposit.status === "CANCELLED") {
         result = await failPawapayTransaction(row.transactionId, ["pending"]);

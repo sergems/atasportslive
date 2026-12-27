@@ -268,7 +268,7 @@ router.post("/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<
     const provider = providerForMethodAndAccount(userRow.payout_method, userRow.payout_account) || providerForMethod(userRow.payout_method);
     const resolved = resolveCurrencyForProvider(pawapayConfig, provider);
     if (!resolved) {
-      res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+      res.status(503).json({ error: "Mobile money exchange rate is not configured. Please contact support." });
       return;
     }
     const msisdn = toMsisdn(String(userRow.payout_account), countryCodeForProvider(provider));
@@ -291,7 +291,7 @@ router.post("/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<
         status: "pending",
         paymentMethod: "pawapay",
         reference: msisdn,
-        description: `Withdrawal via PawaPay to ${userRow.payout_method.replace(/_/g, " ")} ${msisdn} (pending approval)`,
+        description: `Withdrawal via finance to ${userRow.payout_method.replace(/_/g, " ")} ${msisdn} (pending approval)`,
         metadata: JSON.stringify({
           provider,
           phoneNumber: msisdn,
@@ -415,7 +415,7 @@ router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin
     }
 
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, tx.userId)).limit(1);
-    await notify(tx.userId, "withdrawal_approved", "Withdrawal Approved", `Your withdrawal of $${tx.amount} was approved and sent to PawaPay for processing.`);
+    await notify(tx.userId, "withdrawal_approved", "Withdrawal Approved", `Your withdrawal of $${tx.amount} was approved and sent for processing by finance.`);
     if (user?.email) {
       sendMail({
         to: user.email,
@@ -423,7 +423,7 @@ router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin
         html: templates.withdrawalApprovedUser({
           name: user.fullName ?? user.email,
           amount: parseFloat(tx.amount as string),
-          method: (tx.paymentMethod?.replace(/_/g, " ") ?? "") + " (PawaPay)",
+          method: "Mobile Money via finance",
           account: tx.reference ?? "",
         }),
       }).catch((err) => logger.warn({ err }, "email send failed"));
@@ -505,7 +505,8 @@ router.patch("/finance/mark-paid/:id", authMiddleware, requireRole("admin", "fin
     }).where(eq(walletsTable.userId, tx.userId));
   });
   const [paidUser] = await db.select().from(usersTable).where(eq(usersTable.id, tx.userId)).limit(1);
-  await notify(tx.userId, "withdrawal_approved", "Payment Sent", `Your withdrawal of $${tx.amount} has been paid. Please check your ${tx.paymentMethod?.replace("_", " ")} account.`);
+  const paidMethodLabel = tx.paymentMethod === "pawapay" ? "mobile money" : (tx.paymentMethod?.replace(/_/g, " ") ?? "");
+  await notify(tx.userId, "withdrawal_approved", "Payment Sent", `Your withdrawal of $${tx.amount} has been paid by finance. Please check your ${paidMethodLabel} account.`);
 
   // Email user
   if (paidUser?.email) {
@@ -515,7 +516,7 @@ router.patch("/finance/mark-paid/:id", authMiddleware, requireRole("admin", "fin
       html: templates.withdrawalPaidUser({
         name: paidUser.fullName ?? paidUser.email,
         amount: parseFloat(tx.amount as string),
-        method: tx.paymentMethod?.replace(/_/g, " ") ?? "",
+        method: tx.paymentMethod === "pawapay" ? "Mobile Money via finance" : (tx.paymentMethod?.replace(/_/g, " ") ?? ""),
         account: tx.reference ?? "",
       }),
     }).catch((err) => logger.warn({ err }, "email send failed"));
@@ -749,15 +750,15 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
   }
 
   if (!(await isGatewayEnabled("pawapay"))) {
-    res.status(503).json({ error: "PawaPay is temporarily unavailable. Please try another payment method or contact support." });
+    res.status(503).json({ error: "Mobile money payments are temporarily unavailable. Please try another payment method or contact support." });
     return;
   }
 
   const config = await getPawapayConfig();
-  if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
+  if (!config) { res.status(503).json({ error: "Mobile money payments are not available right now. Please try another payment method or contact support." }); return; }
   const resolved = resolveCurrencyForProvider(config, String(provider));
   if (!resolved || !Number.isFinite(resolved.exchangeRate) || resolved.exchangeRate <= 0) {
-    res.status(503).json({ error: `PawaPay exchange rate for ${currencyForProvider(String(provider))} is not configured. Contact admin.` });
+    res.status(503).json({ error: `Mobile money payments in ${currencyForProvider(String(provider))} are not available right now. Please contact support.` });
     return;
   }
 
@@ -770,7 +771,7 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
     amount: roundedUsd.toFixed(2),
     status: "pending",
     paymentMethod: "pawapay",
-    description: `PawaPay deposit (${resolved.currency} ${localAmount}) to ${msisdn}`,
+    description: `Finance deposit (${resolved.currency} ${localAmount}) to ${msisdn}`,
     metadata: JSON.stringify({
       depositId,
       flow: "direct",
@@ -806,10 +807,11 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
     await failPawapayTransaction(depositId, ["pending"]);
     req.log.error({ err }, "PawaPay deposit initiation error");
     const msg = String(err?.message || "Payment gateway error");
-    const hint = /authentication/i.test(msg)
-      ? " Check the PawaPay API token in Admin Settings (it must match the selected sandbox/production environment)."
-      : "";
-    res.status(502).json({ error: `${msg}${hint}` });
+    // Do not expose gateway/token details to end users.
+    const userMsg = /authentication|api token/i.test(msg)
+      ? "Finance could not start this payment. Please try again later or contact support."
+      : msg.replace(/PawaPay/gi, "finance");
+    res.status(502).json({ error: userMsg });
   }
 });
 
@@ -833,7 +835,7 @@ router.get("/pawapay/deposit/status", authMiddleware, async (req: AuthRequest, r
             await settlePawapayDeposit(depositId as string, {
               localAmount: data.amount,
               currency: data.currency,
-              gatewayLabel: "PawaPay",
+              gatewayLabel: "finance",
             });
           } else if (data.status === "FAILED" || data.status === "CANCELLED") {
             await failPawapayTransaction(depositId as string, ["pending"]);
@@ -864,14 +866,14 @@ router.post("/pawapay/checkout", authMiddleware, async (req: AuthRequest, res): 
   const roundedUsd = Math.round(amountUsd * 100) / 100;
 
   if (!(await isGatewayEnabled("pawapay"))) {
-    res.status(503).json({ error: "PawaPay is temporarily unavailable. Please try another payment method or contact support." });
+    res.status(503).json({ error: "Mobile money payments are temporarily unavailable. Please try another payment method or contact support." });
     return;
   }
 
   const config = await getPawapayConfig();
-  if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
+  if (!config) { res.status(503).json({ error: "Mobile money payments are not available right now. Please try another payment method or contact support." }); return; }
   if (!Number.isFinite(config.exchangeRate) || config.exchangeRate <= 0) {
-    res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+    res.status(503).json({ error: "Mobile money exchange rate is not configured. Please contact support." });
     return;
   }
 
@@ -887,7 +889,7 @@ router.post("/pawapay/checkout", authMiddleware, async (req: AuthRequest, res): 
     amount: roundedUsd.toFixed(2),
     status: "pending",
     paymentMethod: "pawapay",
-    description: `PawaPay Checkout (${config.currency} ${localAmount})`,
+    description: `Finance checkout (${config.currency} ${localAmount})`,
     metadata: JSON.stringify({
       flow: "checkout",
       checkoutId,
@@ -1016,7 +1018,7 @@ router.post("/pawapay/callback/deposit", async (req, res): Promise<void> => {
       result = await settlePawapayDeposit(depositId, {
         localAmount: data.amount,
         currency: data.currency,
-        gatewayLabel: "PawaPay",
+        gatewayLabel: "finance",
       });
     } else if (data.status === "FAILED" || data.status === "CANCELLED") {
       result = await failPawapayTransaction(depositId, ["pending"]);
@@ -1137,15 +1139,15 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
   if (!phoneNumber || !provider) { res.status(400).json({ error: "phoneNumber and provider are required" }); return; }
 
   if (!(await isGatewayEnabled("pawapay"))) {
-    res.status(503).json({ error: "PawaPay is temporarily unavailable. Please try another payment method or contact support." });
+    res.status(503).json({ error: "Mobile money payments are temporarily unavailable. Please try another payment method or contact support." });
     return;
   }
 
   const config = await getPawapayConfig();
-  if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
+  if (!config) { res.status(503).json({ error: "Mobile money payments are not available right now. Please try another payment method or contact support." }); return; }
   const resolved = resolveCurrencyForProvider(config, String(provider));
   if (!resolved || !Number.isFinite(resolved.exchangeRate) || resolved.exchangeRate <= 0) {
-    res.status(503).json({ error: `PawaPay exchange rate for ${currencyForProvider(String(provider))} is not configured. Contact admin.` });
+    res.status(503).json({ error: `Mobile money payments in ${currencyForProvider(String(provider))} are not available right now. Please contact support.` });
     return;
   }
 
@@ -1178,7 +1180,7 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
       status: "pending",
       paymentMethod: "pawapay",
       reference: msisdn,
-      description: `Withdrawal via PawaPay (${provider}) to ${msisdn} (pending approval)`,
+      description: `Withdrawal via finance (${provider}) to ${msisdn} (pending approval)`,
       metadata: JSON.stringify({
         provider,
         phoneNumber: msisdn,
