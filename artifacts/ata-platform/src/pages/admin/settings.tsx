@@ -124,6 +124,7 @@ export default function AdminSettings() {
   const [pawapayEnv, setPawapayEnv] = useState<'sandbox' | 'production'>('sandbox');
   const [pawapayCurrency, setPaywapayCurrency] = useState('UGX');
   const [pawapayRate, setPawapayRate] = useState('3700');
+  const [pawapayCurrencyRates, setPawapayCurrencyRates] = useState('');
   const [showPawapayToken, setShowPawapayToken] = useState(false);
 
   // SMTP
@@ -153,6 +154,7 @@ export default function AdminSettings() {
       setPawapayEnv((settings.pawapay_environment as 'sandbox' | 'production') ?? 'sandbox');
       setPaywapayCurrency(settings.pawapay_currency ?? 'UGX');
       setPawapayRate(settings.pawapay_exchange_rate ?? '3700');
+      setPawapayCurrencyRates(settings.pawapay_currency_rates ?? '');
       setPawapayEnabled(settings.pawapay_enabled !== 'false');
       setSmtpHost(settings.smtp_host ?? '');
       setSmtpPort(settings.smtp_port ?? '587');
@@ -250,12 +252,31 @@ export default function AdminSettings() {
     if (pawapayEnabled && !pawapayToken.trim()) { toast.error('API Token is required when PawaPay is enabled'); return; }
     const rate = parseFloat(pawapayRate);
     if (isNaN(rate) || rate <= 0) { toast.error('Exchange rate must be a positive number'); return; }
+    // Validate optional per-currency rates JSON (multi-country support).
+    let currencyRates = '';
+    if (pawapayCurrencyRates.trim()) {
+      try {
+        const parsed = JSON.parse(pawapayCurrencyRates);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad');
+        const out: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          const n = Number(v);
+          if (!/^[A-Z]{3}$/i.test(k) || isNaN(n) || n <= 0) throw new Error('bad');
+          out[k.toUpperCase()] = n;
+        }
+        currencyRates = JSON.stringify(out);
+      } catch {
+        toast.error('Currency rates must be valid JSON like {"KES":130,"TZS":2600}');
+        return;
+      }
+    }
     saveMutation.mutate({
       pawapay_enabled: pawapayEnabled ? 'true' : 'false',
       pawapay_api_token: pawapayToken.trim(),
       pawapay_environment: pawapayEnv,
       pawapay_currency: pawapayCurrency.toUpperCase().trim() || 'UGX',
       pawapay_exchange_rate: rate.toString(),
+      pawapay_currency_rates: currencyRates,
     });
   };
 
@@ -840,7 +861,7 @@ export default function AdminSettings() {
           {/* Currency & Rate */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label htmlFor="pawapayCurrency" className="text-slate-300 text-sm">Local Currency</Label>
+              <Label htmlFor="pawapayCurrency" className="text-slate-300 text-sm">Default Currency</Label>
               <Input
                 id="pawapayCurrency"
                 value={pawapayCurrency}
@@ -850,10 +871,10 @@ export default function AdminSettings() {
                 className="bg-slate-800 border-slate-700 text-white font-mono"
                 disabled={isLoading}
               />
-              <p className="text-xs text-slate-500">ISO 4217 code (default UGX)</p>
+              <p className="text-xs text-slate-500">Fallback/hosted-checkout currency (default UGX). Direct deposits &amp; payouts use the provider&apos;s own currency below.</p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="pawapayRate" className="text-slate-300 text-sm">USD Exchange Rate</Label>
+              <Label htmlFor="pawapayRate" className="text-slate-300 text-sm">Default USD Exchange Rate</Label>
               <Input
                 id="pawapayRate"
                 type="number"
@@ -865,8 +886,33 @@ export default function AdminSettings() {
                 className="bg-slate-800 border-slate-700 text-white font-mono"
                 disabled={isLoading}
               />
-              <p className="text-xs text-slate-500">Units of local currency per $1 USD (also used for the approximate UGX estimates shown next to USD prices on the site)</p>
+              <p className="text-xs text-slate-500">Units of the default currency per $1 USD (also used for approximate UGX estimates shown next to USD prices)</p>
             </div>
+          </div>
+
+          {/* Per-currency rates (multi-country) */}
+          <div className="space-y-1.5">
+            <Label htmlFor="pawapayCurrencyRates" className="text-slate-300 text-sm">Currency Rates by Country (USD → local, JSON)</Label>
+            <textarea
+              id="pawapayCurrencyRates"
+              value={pawapayCurrencyRates}
+              onChange={(e) => setPawapayCurrencyRates(e.target.value)}
+              placeholder='{"KES":130,"TZS":2600,"RWF":1350,"ZMW":26,"GHS":15}'
+              rows={3}
+              className="w-full rounded-md bg-slate-800 border border-slate-700 text-white font-mono text-xs px-3 py-2"
+              disabled={isLoading}
+            />
+            <p className="text-xs text-slate-500">
+              Optional overrides keyed by currency. The provider chosen by the user decides the currency
+              (e.g. M-Pesa Kenya → KES, MTN Uganda → UGX, Vodacom Tanzania → TZS). Leave a currency out to use the built-in default rate.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPawapayCurrencyRates(JSON.stringify({ UGX: 3700, KES: 130, TZS: 2600, RWF: 1350, ZMW: 26, GHS: 15, MZN: 64, CDF: 2800, MWK: 1700, XAF: 600, XOF: 600 }))}
+              className="text-xs text-teal-400 hover:text-teal-300 underline"
+            >
+              Fill with default rates for all supported countries
+            </button>
           </div>
 
           <div className="pt-1 flex items-center gap-3">
@@ -891,9 +937,9 @@ export default function AdminSettings() {
           <div className="rounded-md bg-slate-800/50 border border-slate-700 px-3 py-2.5 text-xs text-slate-500 space-y-1.5">
             <p className="font-semibold text-slate-400">How it works</p>
             <ul className="space-y-1 list-disc list-inside">
-              <li>Deposits use PawaPay Checkouts: users enter a USD amount, are redirected to PawaPay's hosted page, and choose their mobile money network there.</li>
-              <li>After payment, PawaPay calls back and the wallet is credited automatically; pending checkouts are also reconciled every 2 minutes.</li>
-              <li>Withdrawals for MTN MoMo and Airtel Money users are processed automatically via PawaPay Payouts — no admin approval queue.</li>
+              <li>Deposits are collected on the wallet page: the user picks their mobile-money network/country, enters the number to debit, and approves the prompt on their phone. The currency charged matches the provider&apos;s country (e.g. Kenya → KES).</li>
+              <li>After payment, PawaPay calls back and the wallet is credited automatically; pending deposits/payouts are also reconciled every 2 minutes.</li>
+              <li>Withdrawals are queued for manager/admin approval first; only after approval is the PawaPay payout sent.</li>
               <li>In the PawaPay Dashboard, set callbacks for <span className="font-mono text-slate-400">Deposits: /api/wallet/pawapay/callback/deposit</span>, <span className="font-mono text-slate-400">Payouts: /api/wallet/pawapay/callback/payout</span>, <span className="font-mono text-slate-400">Refunds: /api/wallet/pawapay/callback/refund</span>, and <span className="font-mono text-slate-400">Checkouts: /api/wallet/pawapay/callback/checkout</span> (all under your public HTTPS domain).</li>
               <li>Signed PawaPay callbacks are verified with PawaPay's public keys; every deposit/payout status is also confirmed directly with PawaPay before wallet balances change.</li>
             </ul>

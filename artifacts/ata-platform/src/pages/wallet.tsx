@@ -115,7 +115,20 @@ async function checkPawapayCheckoutStatus(ref: string) {
 
 async function getGatewayStatus() {
   const res = await fetch('/api/wallet/gateway-status');
-  return res.json() as Promise<{ pesapalEnabled: boolean; pawapayEnabled: boolean; pawapayConfigured: boolean }>;
+  return res.json() as Promise<{ pesapalEnabled: boolean; pawapayEnabled: boolean; pawapayConfigured: boolean; pawapayCurrency?: string | null; pawapayCurrencyRates?: Record<string, number> }>;
+}
+
+const PAWAPAY_CURRENCY_BY_COUNTRY: Record<string, string> = {
+  UGA: 'UGX', KEN: 'KES', TZA: 'TZS', RWA: 'RWF', ZMB: 'ZMW', GHA: 'GHS',
+  MOZ: 'MZN', COD: 'CDF', MWI: 'MWK', CMR: 'XAF', SEN: 'XOF', CIV: 'XOF',
+  BFA: 'XOF', TGO: 'XOF', BEN: 'XOF', MLI: 'XOF', ETH: 'ETB', NGA: 'NGN', ZWE: 'ZWL',
+};
+const PAWAPAY_DEFAULT_RATES: Record<string, number> = {
+  UGX: 3700, KES: 130, TZS: 2600, RWF: 1350, ZMW: 26, GHS: 15, MZN: 64,
+  CDF: 2800, MWK: 1700, XAF: 600, XOF: 600, ETB: 120, NGN: 1550, ZWL: 25,
+};
+function getPawapayCurrency(provider: string): string {
+  return PAWAPAY_CURRENCY_BY_COUNTRY[provider.slice(-3).toUpperCase()] ?? 'UGX';
 }
 
 const PAWAPAY_PROVIDERS = [
@@ -307,6 +320,15 @@ export default function Wallet() {
   const pawapayConfigured = gatewayStatus?.pawapayConfigured ?? false;
   const pawapayEnabled   = gatewayStatus?.pawapayEnabled   ?? true;
   const pesapalEnabled   = gatewayStatus?.pesapalEnabled   ?? true;
+  const pawapayRates: Record<string, number> = { ...PAWAPAY_DEFAULT_RATES, ...(gatewayStatus?.pawapayCurrencyRates ?? {}) };
+  const pawapayLocalApprox = (usd: string | number, provider: string) => {
+    const amount = typeof usd === 'string' ? parseFloat(usd) : usd;
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    const currency = getPawapayCurrency(provider);
+    const rate = pawapayRates[currency] ?? PAWAPAY_DEFAULT_RATES[currency];
+    if (!rate) return null;
+    return `\u2248 ${currency} ${Math.round(amount * rate).toLocaleString()}`;
+  };
 
   // If the currently-selected deposit tab becomes disabled, fall back to voucher
   useEffect(() => {
@@ -953,8 +975,12 @@ export default function Wallet() {
                           value={depositAmount} onChange={e => setDepositAmount(e.target.value)}
                           className="bg-slate-800 border-slate-700 text-white h-10 sm:h-11 font-mono pl-7" />
                       </div>
-                      <UgxApprox usd={depositAmount} className="text-right" />
-                      <p className="text-[10px] text-slate-500">Minimum deposit: $1.00</p>
+                      {pawapayLocalApprox(depositAmount, pawapayDepositProvider) ? (
+                        <p className="text-right text-[11px] text-slate-400 font-mono">{pawapayLocalApprox(depositAmount, pawapayDepositProvider)}</p>
+                      ) : (
+                        <UgxApprox usd={depositAmount} className="text-right" />
+                      )}
+                      <p className="text-[10px] text-slate-500">Minimum deposit: $1.00 · charged in {getPawapayCurrency(pawapayDepositProvider)} via {pawapayDepositProvider}</p>
                     </div>
                     <Button
                       onClick={() => pawapayDepositMutation.mutate()}
@@ -1156,9 +1182,13 @@ export default function Wallet() {
                       className="bg-slate-800 border-slate-700 text-white h-10 font-mono pl-7"
                     />
                   </div>
-                  <UgxApprox usd={withdrawAmount} className="text-right" />
+                  {pawapayLocalApprox(withdrawAmount, pawapayWithdrawProvider) ? (
+                    <p className="text-right text-[11px] text-slate-400 font-mono">{pawapayLocalApprox(withdrawAmount, pawapayWithdrawProvider)}</p>
+                  ) : (
+                    <UgxApprox usd={withdrawAmount} className="text-right" />
+                  )}
                   <p className="text-[10px] text-slate-500">
-                    Withdrawable: <span className="text-green-400 font-mono font-semibold">${(wallet?.withdrawableBalance || 0).toFixed(2)}</span>
+                    Withdrawable: <span className="text-green-400 font-mono font-semibold">${(wallet?.withdrawableBalance || 0).toFixed(2)}</span> · paid in {getPawapayCurrency(pawapayWithdrawProvider)}
                   </p>
                 </div>
 
@@ -1208,9 +1238,9 @@ export default function Wallet() {
                   className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold h-10 gap-2"
                 >
                   <Zap className="h-4 w-4" />
-                  {pawapayWithdrawMutation.isPending ? 'Sending…' : 'Withdraw Instantly'}
+                  {pawapayWithdrawMutation.isPending ? 'Submitting…' : 'Request Withdrawal'}
                 </Button>
-                <p className="text-[10px] text-slate-500 text-center">Funds arrive in your mobile money account within minutes.</p>
+                <p className="text-[10px] text-slate-500 text-center">Pending manager/admin approval before the payout is sent to your mobile money account.</p>
               </div>
             ) : (
               /* ── Standard withdrawal (admin approval) ── */

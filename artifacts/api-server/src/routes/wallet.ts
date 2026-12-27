@@ -29,6 +29,10 @@ import {
   getPayoutStatus as pawapayGetPayoutStatus,
   initiatePayout as pawapayInitiatePayout,
   providerForMethod,
+  providerForMethodAndAccount,
+  resolveCurrencyForProvider,
+  currencyForProvider,
+  DEFAULT_CURRENCY_RATES,
 } from "../lib/pawapay";
 import { verifyPawapayCallbackRequest } from "../lib/pawapayCallbacks";
 import {
@@ -260,18 +264,19 @@ router.post("/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<
   const usePawapay = !!(pawapayConfig && isMobileMoney);
 
   if (usePawapay && pawapayConfig) {
-    if (!Number.isFinite(pawapayConfig.exchangeRate) || pawapayConfig.exchangeRate <= 0) {
+    const payoutId = uuidv4();
+    const provider = providerForMethodAndAccount(userRow.payout_method, userRow.payout_account) || providerForMethod(userRow.payout_method);
+    const resolved = resolveCurrencyForProvider(pawapayConfig, provider);
+    if (!resolved) {
       res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
       return;
     }
-    const payoutId = uuidv4();
-    const provider = providerForMethod(userRow.payout_method);
     const msisdn = toMsisdn(String(userRow.payout_account), countryCodeForProvider(provider));
     if (!msisdn || msisdn.length < 9 || msisdn.length > 15) {
       res.status(400).json({ error: "Saved payout number is invalid. Please contact support to update it." });
       return;
     }
-    const localAmount = toLocalAmount(Number(amount), pawapayConfig);
+    const localAmount = toLocalAmount(Number(amount), pawapayConfig, resolved.exchangeRate);
     const [tx] = await db.transaction(async (dbTx: any) => {
       await dbTx.update(walletsTable).set({
         withdrawableBalance: sql`withdrawable_balance - ${Number(amount)}`,
@@ -290,10 +295,10 @@ router.post("/withdraw", authMiddleware, async (req: AuthRequest, res): Promise<
         metadata: JSON.stringify({
           provider,
           phoneNumber: msisdn,
-          currency: pawapayConfig.currency,
+          currency: resolved.currency,
           localAmount,
-          exchangeRate: pawapayConfig.exchangeRate,
-          country: countryForCurrency(pawapayConfig.currency),
+          exchangeRate: resolved.exchangeRate,
+          country: resolved.country,
           requestedVia: "wallet_withdraw",
         }),
       }).returning();
@@ -370,11 +375,20 @@ router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin
     }
     const config = await getPawapayConfig();
     if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
-    const provider = String(meta.provider || providerForMethod(String(meta.payoutMethod || "")) || "");
+    const provider = String(meta.provider || providerForMethodAndAccount(String(meta.payoutMethod || ""), String(meta.phoneNumber || tx.reference || "")) || providerForMethod(String(meta.payoutMethod || "")) || "");
     const phoneNumber = String(meta.phoneNumber || tx.reference || "");
     const msisdn = toMsisdn(phoneNumber, countryCodeForProvider(provider));
     if (!provider || !msisdn || msisdn.length < 9 || msisdn.length > 15) {
       res.status(400).json({ error: "Withdrawal is missing a valid PawaPay provider/phone number." });
+      return;
+    }
+    // Use the currency/rate stored at request time so the payout amount matches
+    // the expected amount verified at settlement; fall back to provider resolution.
+    const resolved = resolveCurrencyForProvider(config, provider);
+    const payoutCurrency = String(meta.currency || resolved?.currency || config.currency).toUpperCase();
+    const payoutRate = Number(meta.exchangeRate) > 0 ? Number(meta.exchangeRate) : resolved?.exchangeRate;
+    if (!Number.isFinite(payoutRate) || (payoutRate as number) <= 0) {
+      res.status(503).json({ error: `PawaPay exchange rate for ${payoutCurrency} is not configured. Contact admin.` });
       return;
     }
 
@@ -386,6 +400,8 @@ router.patch("/admin/approve-withdrawal/:id", authMiddleware, requireRole("admin
         amount: Number(tx.amount),
         phoneNumber: msisdn,
         provider,
+        currency: payoutCurrency,
+        exchangeRate: payoutRate,
       });
     } catch (err: any) {
       await db.update(transactionsTable).set({ status: "pending" }).where(eq(transactionsTable.id, id));
@@ -739,13 +755,14 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
 
   const config = await getPawapayConfig();
   if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
-  if (!Number.isFinite(config.exchangeRate) || config.exchangeRate <= 0) {
-    res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+  const resolved = resolveCurrencyForProvider(config, String(provider));
+  if (!resolved || !Number.isFinite(resolved.exchangeRate) || resolved.exchangeRate <= 0) {
+    res.status(503).json({ error: `PawaPay exchange rate for ${currencyForProvider(String(provider))} is not configured. Contact admin.` });
     return;
   }
 
   const depositId = uuidv4();
-  const localAmount = toLocalAmount(roundedUsd, config);
+  const localAmount = toLocalAmount(roundedUsd, config, resolved.exchangeRate);
   const [tx] = await db.insert(transactionsTable).values({
     transactionId: depositId,
     userId: req.userId!,
@@ -753,16 +770,16 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
     amount: roundedUsd.toFixed(2),
     status: "pending",
     paymentMethod: "pawapay",
-    description: `PawaPay deposit (${config.currency} ${localAmount}) to ${msisdn}`,
+    description: `PawaPay deposit (${resolved.currency} ${localAmount}) to ${msisdn}`,
     metadata: JSON.stringify({
       depositId,
       flow: "direct",
       provider,
       phoneNumber: msisdn,
-      currency: config.currency,
+      currency: resolved.currency,
       localAmount,
-      exchangeRate: config.exchangeRate,
-      country: countryForCurrency(config.currency),
+      exchangeRate: resolved.exchangeRate,
+      country: resolved.country,
     }),
   }).returning();
 
@@ -773,6 +790,8 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
       phoneNumber: msisdn,
       provider,
       clientReferenceId: tx.transactionId,
+      currency: resolved.currency,
+      exchangeRate: resolved.exchangeRate,
     });
 
     res.status(201).json({
@@ -780,7 +799,7 @@ router.post("/pawapay/deposit", authMiddleware, async (req: AuthRequest, res): P
       status: result.status,
       amount: roundedUsd,
       localAmount,
-      currency: config.currency,
+      currency: resolved.currency,
       phoneNumber: msisdn,
     });
   } catch (err: any) {
@@ -1124,8 +1143,9 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
 
   const config = await getPawapayConfig();
   if (!config) { res.status(503).json({ error: "PawaPay is not configured. Contact admin." }); return; }
-  if (!Number.isFinite(config.exchangeRate) || config.exchangeRate <= 0) {
-    res.status(503).json({ error: "PawaPay exchange rate is not configured. Contact admin." });
+  const resolved = resolveCurrencyForProvider(config, String(provider));
+  if (!resolved || !Number.isFinite(resolved.exchangeRate) || resolved.exchangeRate <= 0) {
+    res.status(503).json({ error: `PawaPay exchange rate for ${currencyForProvider(String(provider))} is not configured. Contact admin.` });
     return;
   }
 
@@ -1143,7 +1163,7 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
 
   // Queue for manager/admin approval before sending to PawaPay.
   const payoutId = uuidv4();
-  const localAmount = toLocalAmount(amountNum, config);
+  const localAmount = toLocalAmount(amountNum, config, resolved.exchangeRate);
   const [tx] = await db.transaction(async (dbTx: any) => {
     await dbTx.update(walletsTable).set({
       withdrawableBalance: sql`withdrawable_balance - ${amountNum}`,
@@ -1162,10 +1182,10 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
       metadata: JSON.stringify({
         provider,
         phoneNumber: msisdn,
-        currency: config.currency,
+        currency: resolved.currency,
         localAmount,
-        exchangeRate: config.exchangeRate,
-        country: countryForCurrency(config.currency),
+        exchangeRate: resolved.exchangeRate,
+        country: resolved.country,
         requestedVia: "pawapay_withdraw",
       }),
     }).returning();
@@ -1176,7 +1196,12 @@ router.post("/pawapay/withdraw", authMiddleware, async (req: AuthRequest, res): 
 
 router.get("/pawapay/status", async (_req, res): Promise<void> => {
   const config = await getPawapayConfig();
-  res.json({ configured: !!config, environment: config?.environment ?? null });
+  res.json({
+    configured: !!config,
+    environment: config?.environment ?? null,
+    currency: config?.currency ?? null,
+    currencies: config ? Object.keys(config.currencyRates).length ? config.currencyRates : undefined : undefined,
+  });
 });
 
 router.get("/gateway-status", async (_req, res): Promise<void> => {
@@ -1189,6 +1214,11 @@ router.get("/gateway-status", async (_req, res): Promise<void> => {
     pesapalEnabled,
     pawapayEnabled,
     pawapayConfigured: !!pawapayConfig,
+    pawapayCurrency: pawapayConfig?.currency ?? null,
+    // Effective USD→local rates (admin overrides merged over built-in defaults).
+    pawapayCurrencyRates: pawapayConfig
+      ? { ...DEFAULT_CURRENCY_RATES, [pawapayConfig.currency]: pawapayConfig.exchangeRate, ...pawapayConfig.currencyRates }
+      : {},
   });
 });
 

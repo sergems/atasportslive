@@ -5,6 +5,11 @@ import {
   buildCheckoutRequestBody,
   countryCodeForProvider,
   countryForCurrency,
+  currencyForProvider,
+  exchangeRateForCurrency,
+  parseCurrencyRates,
+  providerForMethodAndAccount,
+  resolveCurrencyForProvider,
   toLocalAmount,
   toMsisdn,
   type PawapayConfig,
@@ -15,6 +20,7 @@ const config: PawapayConfig = {
   environment: "sandbox",
   currency: "UGX",
   exchangeRate: 3700,
+  currencyRates: { KES: 130, TZS: 2600 },
 };
 
 describe("countryForCurrency", () => {
@@ -67,6 +73,45 @@ describe("toMsisdn", () => {
     assert.equal(toMsisdn("+254712345678", "254"), "254712345678");
     assert.equal(toMsisdn("00254712345678", "254"), "254712345678");
     assert.equal(toMsisdn("2540712345678", "254"), "254712345678");
+  });
+});
+
+describe("multi-country currency resolution", () => {
+  it("maps providers to their local currency", () => {
+    assert.equal(currencyForProvider("MTN_MOMO_UGA"), "UGX");
+    assert.equal(currencyForProvider("MPESA_KEN"), "KES");
+    assert.equal(currencyForProvider("VODACOM_TZA"), "TZS");
+    assert.equal(currencyForProvider("MTN_MOMO_RWA"), "RWF");
+    assert.equal(currencyForProvider("MTN_MOMO_ZMB"), "ZMW");
+    assert.equal(currencyForProvider("MTN_MOMO_GHA"), "GHS");
+    assert.equal(currencyForProvider("MPESA_MOZ"), "MZN");
+    assert.equal(currencyForProvider("ORANGE_SEN"), "XOF");
+    assert.equal(currencyForProvider("ORANGE_COD"), "CDF");
+  });
+
+  it("resolves provider currency + rate (configured, default, built-in)", () => {
+    assert.deepEqual(resolveCurrencyForProvider(config, "MPESA_KEN"), {
+      provider: "MPESA_KEN", country: "KEN", currency: "KES", exchangeRate: 130,
+    });
+    assert.deepEqual(resolveCurrencyForProvider(config, "MTN_MOMO_UGA"), {
+      provider: "MTN_MOMO_UGA", country: "UGA", currency: "UGX", exchangeRate: 3700,
+    });
+    // RWF has no admin rate in this config → built-in default applies.
+    assert.equal(resolveCurrencyForProvider(config, "MTN_MOMO_RWA")?.currency, "RWF");
+    assert.ok((resolveCurrencyForProvider(config, "MTN_MOMO_RWA")?.exchangeRate ?? 0) > 0);
+    assert.equal(exchangeRateForCurrency(config, "KES"), 130);
+  });
+
+  it("parses currency-rate JSON settings defensively", () => {
+    assert.deepEqual(parseCurrencyRates('{"kes":129.5,"UGX":3700,"BAD":-1}'), { KES: 129.5, UGX: 3700 });
+    assert.deepEqual(parseCurrencyRates("not json"), {});
+    assert.deepEqual(parseCurrencyRates(null), {});
+  });
+
+  it("infers saved payout provider from dial code", () => {
+    assert.equal(providerForMethodAndAccount("mtn_momo", "+254712345678"), "MPESA_KEN");
+    assert.equal(providerForMethodAndAccount("mtn_momo", "0771234567"), "MTN_MOMO_UGA");
+    assert.equal(providerForMethodAndAccount("airtel_money", "255700000000"), "AIRTEL_TZA");
   });
 });
 

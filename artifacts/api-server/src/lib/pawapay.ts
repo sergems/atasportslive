@@ -7,8 +7,81 @@ export type PawapayEnvironment = "sandbox" | "production";
 export interface PawapayConfig {
   apiToken: string;
   environment: PawapayEnvironment;
+  /** Default currency (legacy/hosted checkout fallback). */
+  currency: string;
+  /** Default USD→currency rate for `currency`. */
+  exchangeRate: number;
+  /** USD→local-currency rates keyed by ISO currency (multi-country support). */
+  currencyRates: Record<string, number>;
+}
+
+/** Built-in fallback USD rates used when a currency has no admin-configured rate. */
+export const DEFAULT_CURRENCY_RATES: Record<string, number> = {
+  UGX: 3700, KES: 130, TZS: 2600, RWF: 1350, ZMW: 26, GHS: 15, MZN: 64,
+  CDF: 2800, MWK: 1700, XAF: 600, XOF: 600, ETB: 120, NGN: 1550, ZWL: 25,
+};
+
+/** ISO-3 country (provider suffix) → local currency charged by PawaPay. */
+export const CURRENCY_BY_COUNTRY: Record<string, string> = {
+  UGA: "UGX", KEN: "KES", TZA: "TZS", RWA: "RWF", ZMB: "ZMW", GHA: "GHS",
+  MOZ: "MZN", COD: "CDF", MWI: "MWK", CMR: "XAF", SEN: "XOF", CIV: "XOF",
+  BFA: "XOF", TGO: "XOF", BEN: "XOF", MLI: "XOF", ETH: "ETB", NGA: "NGN",
+  ZWE: "ZWL", COG: "XAF", GAB: "XAF", SLE: "SLL", LSO: "LSL",
+};
+
+export function countryForProvider(provider: string): string {
+  return String(provider || "").slice(-3).toUpperCase();
+}
+
+export function currencyForProvider(provider: string): string {
+  return CURRENCY_BY_COUNTRY[countryForProvider(provider)] || "UGX";
+}
+
+/** Effective USD rate for a currency: admin override → default-currency rate → built-in default. */
+export function exchangeRateForCurrency(
+  config: Pick<PawapayConfig, "currency" | "exchangeRate" | "currencyRates">,
+  currency: string
+): number | null {
+  const cur = currency.toUpperCase();
+  const configured = config.currencyRates?.[cur];
+  if (Number.isFinite(configured) && configured > 0) return configured;
+  if (cur === config.currency.toUpperCase() && Number.isFinite(config.exchangeRate) && config.exchangeRate > 0) {
+    return config.exchangeRate;
+  }
+  return DEFAULT_CURRENCY_RATES[cur] ?? null;
+}
+
+export interface ResolvedProviderCurrency {
+  provider: string;
+  country: string;
   currency: string;
   exchangeRate: number;
+}
+
+export function resolveCurrencyForProvider(
+  config: Pick<PawapayConfig, "currency" | "exchangeRate" | "currencyRates">,
+  provider: string
+): ResolvedProviderCurrency | null {
+  const currency = currencyForProvider(provider);
+  const exchangeRate = exchangeRateForCurrency(config, currency);
+  if (exchangeRate === null) return null;
+  return { provider: String(provider), country: countryForProvider(provider), currency, exchangeRate };
+}
+
+export function parseCurrencyRates(raw: string | undefined | null): Record<string, number> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const rate = Number(v);
+      if (Number.isFinite(rate) && rate > 0) out[k.toUpperCase()] = rate;
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 export function baseUrl(env: PawapayEnvironment): string {
@@ -27,7 +100,7 @@ export function getAppBaseUrl(): string {
 export async function getPawapayConfig(): Promise<PawapayConfig | null> {
   const rows = await db.execute(
     sql`SELECT key, value FROM settings WHERE key IN (
-      'pawapay_api_token','pawapay_environment','pawapay_currency','pawapay_exchange_rate'
+      'pawapay_api_token','pawapay_environment','pawapay_currency','pawapay_exchange_rate','pawapay_currency_rates'
     )`
   );
   const map: Record<string, string> = {};
@@ -41,8 +114,9 @@ export async function getPawapayConfig(): Promise<PawapayConfig | null> {
   return {
     apiToken: token,
     environment: (map["pawapay_environment"] as PawapayEnvironment) || "sandbox",
-    currency: map["pawapay_currency"] || "UGX",
+    currency: (map["pawapay_currency"] || "UGX").toUpperCase(),
     exchangeRate: parseFloat(map["pawapay_exchange_rate"] || "3700"),
+    currencyRates: parseCurrencyRates(map["pawapay_currency_rates"]),
   };
 }
 
@@ -55,26 +129,29 @@ export async function getPawapayEnvironmentSetting(): Promise<PawapayEnvironment
   return value === "production" ? "production" : "sandbox";
 }
 
+const COUNTRY_BY_CURRENCY: Record<string, string> = {
+  UGX: "UGA", KES: "KEN", TZS: "TZA", ZMW: "ZMB", GHS: "GHA", RWF: "RWA",
+  MWK: "MWI", CDF: "COD", MZN: "MOZ", XAF: "CMR", XOF: "SEN", ETB: "ETH",
+  NGN: "NGA", ZWL: "ZWE",
+};
+
 export function countryForCurrency(currency: string): string {
-  const map: Record<string, string> = {
-    UGX: "UGA",
-    KES: "KEN",
-    TZS: "TZA",
-    ZMW: "ZMB",
-    GHS: "GHA",
-    RWF: "RWA",
-    MWK: "MWI",
-    CDF: "COD",
-    XOF: "SEN",
-  };
-  return map[currency.toUpperCase()] || "UGA";
+  return COUNTRY_BY_CURRENCY[currency.toUpperCase()] || "UGA";
 }
 
 export function toLocalAmount(
   amountUsd: number,
-  config: Pick<PawapayConfig, "exchangeRate">
+  config: Pick<PawapayConfig, "exchangeRate">,
+  exchangeRate = config.exchangeRate
 ): string {
-  return (amountUsd * config.exchangeRate).toFixed(0);
+  return (amountUsd * exchangeRate).toFixed(0);
+}
+
+export function toLocalAmountForCurrency(
+  amountUsd: number,
+  exchangeRate: number
+): string {
+  return (amountUsd * exchangeRate).toFixed(0);
 }
 
 /** ISO-3 country code (as used in PawaPay provider names) → international dial code. */
@@ -120,6 +197,26 @@ export function providerForMethod(payoutMethod: string): string {
   return "";
 }
 
+/**
+ * Provider for a saved payout method, inferring the country from the stored
+ * account's international dial code when possible (e.g. a +254 saved number
+ * with method mtn_momo → MTN_MOMO_KEN). Falls back to Uganda providers.
+ */
+export function providerForMethodAndAccount(payoutMethod: string, account?: string | null): string {
+  if (payoutMethod !== "mtn_momo" && payoutMethod !== "airtel_money") return "";
+  const digits = String(account || "").replace(/\D/g, "");
+  const dialToCountry: Array<[string, string]> = [
+    ["256", "UGA"], ["254", "KEN"], ["255", "TZA"], ["250", "RWA"],
+    ["260", "ZMB"], ["233", "GHA"], ["258", "MOZ"], ["243", "COD"],
+    ["265", "MWI"], ["237", "CMR"], ["221", "SEN"], ["225", "CIV"],
+  ];
+  const hit = dialToCountry.find(([dial]) => digits.startsWith(dial));
+  const country = hit?.[1] || "UGA";
+  if (country === "KEN" && payoutMethod === "mtn_momo") return "MPESA_KEN";
+  if (payoutMethod === "mtn_momo") return `MTN_MOMO_${country}`;
+  return country === "UGA" ? "AIRTEL_OAPI_UGA" : `AIRTEL_${country}`;
+}
+
 // ── Deposits ────────────────────────────────────────────────────────────────
 
 export interface InitiateDepositInput {
@@ -128,6 +225,9 @@ export interface InitiateDepositInput {
   phoneNumber: string;
   provider: string;
   clientReferenceId?: string;
+  /** Provider-specific currency/rate; defaults to config currency or provider-resolved currency. */
+  currency?: string;
+  exchangeRate?: number;
 }
 
 export interface DepositInitResponse {
@@ -141,7 +241,10 @@ export async function initiateDeposit(
   config: PawapayConfig,
   input: InitiateDepositInput
 ): Promise<DepositInitResponse> {
-  const localAmount = toLocalAmount(input.amount, config);
+  const resolved = resolveCurrencyForProvider(config, input.provider);
+  const currency = (input.currency || resolved?.currency || config.currency).toUpperCase();
+  const rate = input.exchangeRate ?? exchangeRateForCurrency(config, currency) ?? resolved?.exchangeRate ?? config.exchangeRate;
+  const localAmount = toLocalAmount(input.amount, config, rate);
   const url = `${baseUrl(config.environment)}/v2/deposits`;
   const body = {
     depositId: input.depositId,
@@ -153,7 +256,7 @@ export async function initiateDeposit(
       },
     },
     amount: localAmount,
-    currency: config.currency,
+    currency,
     clientReferenceId: input.clientReferenceId || input.depositId,
     customerMessage: "ATA Platform deposit",
     metadata: [{ orderId: input.clientReferenceId || input.depositId }],
@@ -362,6 +465,8 @@ export interface InitiatePayoutInput {
   amount: number;
   phoneNumber: string;
   provider: string;
+  currency?: string;
+  exchangeRate?: number;
 }
 
 export interface PayoutInitResponse {
@@ -375,12 +480,15 @@ export async function initiatePayout(
   config: PawapayConfig,
   input: InitiatePayoutInput
 ): Promise<PayoutInitResponse> {
-  const localAmount = toLocalAmount(input.amount, config);
+  const resolved = resolveCurrencyForProvider(config, input.provider);
+  const currency = (input.currency || resolved?.currency || config.currency).toUpperCase();
+  const rate = input.exchangeRate ?? exchangeRateForCurrency(config, currency) ?? resolved?.exchangeRate ?? config.exchangeRate;
+  const localAmount = toLocalAmount(input.amount, config, rate);
   const url = `${baseUrl(config.environment)}/v2/payouts`;
   const body: Record<string, unknown> = {
     payoutId: input.payoutId,
     amount: localAmount,
-    currency: config.currency,
+    currency,
     recipient: {
       type: "MMO",
       accountDetails: {
